@@ -1,0 +1,120 @@
+/**
+ * Core TypeScript types — mirrors backend Pydantic schemas.
+ */
+
+export type SignalType = 'BUY' | 'WATCH' | 'EXIT' | 'HOLD' | 'NO_TRADE';
+export type RecommendationStatus =
+  | 'ACTIVE'
+  | 'TARGET1_HIT'
+  | 'TARGET2_HIT'
+  | 'STOPLOSS_HIT'
+  | 'EXPIRED'
+  | 'MANUAL_EXIT';
+
+export interface StockInfo {
+  id: number;
+  symbol: string;
+  name: string;
+  exchange: string;
+  sector?: string;
+}
+
+export interface RecommendationCard {
+  id: number;
+  stock: StockInfo;
+  signal: SignalType;
+  status: RecommendationStatus;
+  current_price: number;
+  entry_low: number;
+  entry_high: number;
+  stop_loss: number;
+  target1: number;
+  target2: number;
+  risk_reward_ratio: number;
+  suggested_holding_days?: number;
+  composite_score: number;
+  ai_explanation?: string;
+  data_source: string;
+  data_timestamp?: string;
+  generated_at: string;
+  data_delay_warning: string;
+}
+
+export interface RecommendationDetail extends RecommendationCard {
+  trailing_stop_loss?: number;
+  position_size_pct?: number;
+  risk_per_trade_pct?: number;
+  signal_strategies?: Record<string, number>;
+  technical_scores?: Record<string, unknown>;
+  fundamental_scores?: Record<string, unknown>;
+  institutional_scores?: Record<string, unknown>;
+  entry_achieved?: boolean;
+  entry_achieved_at?: string;
+  target1_achieved?: boolean;
+  target2_achieved?: boolean;
+  stoploss_triggered?: boolean;
+  max_profit_pct?: number;
+  max_drawdown_pct?: number;
+  realized_pnl_pct?: number;
+  actual_holding_days?: number;
+  closed_at?: string;
+  close_reason?: string;
+}
+
+export interface TodaysPicks {
+  scan_date: string;
+  market_regime: string;
+  total_scanned: number;
+  recommendations: RecommendationCard[];
+  disclaimer: string;
+}
+
+export interface StrategyPerformance {
+  name: string;
+  win_rate: number;
+  avg_pnl: number;
+  weight: number;
+  total_signals: number;
+}
+
+export interface PerformanceSummary {
+  total_recommendations: number;
+  active: number;
+  closed: number;
+  win_rate_pct: number;
+  avg_profit_pct: number;
+  avg_loss_pct: number;
+  expectancy_pct: number;
+  max_drawdown_pct: number;
+  best_trade_pct: number;
+  worst_trade_pct: number;
+  strategy_performance: StrategyPerformance[];
+  avg_holding_days?: number;
+  best_sector?: string;
+  disclaimer: string;
+}
+
+export interface AIQueryResponse {
+  answer: string;
+  data_sources: string[];
+  data_timestamp: string;
+  disclaimer: string;
+  data_delay: string;
+}
+
+export interface QuoteResponse {
+  symbol: string;
+  name: string;
+  exchange: string;
+  ltp: number;
+  open: number;
+  high: number;
+  low: number;
+  prev_close: number;
+  change_pct: number;
+  volume: number;
+  is_delayed: boolean;
+  data_source: string;
+  timestamp: string;
+  delay_warning: string;
+}

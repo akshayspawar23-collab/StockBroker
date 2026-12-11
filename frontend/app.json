@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Stock Analyzer",
+    "slug": "ai-stock-predictor",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0A0E1A"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.primeap23.aistockpredictor"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0A0E1A"
+      },
+      "package": "com.primeap23.aistockpredictor"
+    },
+    "plugins": ["expo-router"],
+    "scheme": "aistockpredictor",
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "371bde9e-5af6-4e8e-86bd-68c2e8d11c34"
+      },
+      "router": {
+        "origin": false
+      }
+    },
+    "owner": "primeap23"
+  }
+}
