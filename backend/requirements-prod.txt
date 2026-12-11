@@ -1,0 +1,48 @@
+# Production dependencies — SQLite removed, PostgreSQL kept, unused packages removed
+
+# ── Web Framework ─────────────────────────────────────────────────────────────
+fastapi==0.111.0
+uvicorn[standard]==0.29.0
+python-multipart==0.0.9
+
+# ── Database (PostgreSQL only for Railway) ───────────────────────────────────
+sqlalchemy==2.0.30
+alembic==1.13.1
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+
+# ── Data & Analytics ──────────────────────────────────────────────────────────
+pandas==2.2.2
+numpy==1.26.4
+scipy==1.13.0
+
+# ── Machine Learning ──────────────────────────────────────────────────────────
+scikit-learn==1.4.2
+
+# ── Technical Analysis ────────────────────────────────────────────────────────
+ta==0.11.0
+
+# ── Market Data ───────────────────────────────────────────────────────────────
+yfinance==0.2.38
+requests==2.31.0
+httpx==0.27.0
+aiohttp==3.9.5
+beautifulsoup4==4.12.3
+lxml==5.2.1
+
+# ── AI / LLM (optional) ───────────────────────────────────────────────────────
+openai==1.30.1
+
+# ── Task Scheduling ───────────────────────────────────────────────────────────
+apscheduler==3.10.4
+
+# ── Validation & Settings ─────────────────────────────────────────────────────
+pydantic==2.7.1
+pydantic-settings==2.3.0
+python-dotenv==1.0.1
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+pytz==2024.1
+arrow==1.3.0
+structlog==24.1.0
+tenacity==8.3.0
