@@ -1,9 +1,10 @@
-"""Recommendations API endpoints — SQLite-compatible."""
+"""Recommendations API endpoints."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import List, Optional
 
+import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,60 @@ DISCLAIMER = (
     "Past performance does not guarantee future results. "
     "Consult a SEBI-registered Research Analyst before investing."
 )
+
+IST = pytz.timezone("Asia/Kolkata")
+
+
+def _last_trading_day_start() -> datetime:
+    """
+    Return UTC datetime for the start of the most recent trading day
+    (skips weekends, goes back up to 7 days).
+    NSE trading day = Mon–Fri.
+    """
+    ist_now = datetime.now(IST)
+    day = ist_now.date()
+
+    for _ in range(7):
+        # Weekday 0=Mon … 4=Fri, 5=Sat, 6=Sun
+        if day.weekday() < 5:
+            # Convert IST midnight to UTC
+            ist_midnight = IST.localize(datetime(day.year, day.month, day.day, 0, 0, 0))
+            return ist_midnight.astimezone(pytz.utc).replace(tzinfo=None)
+        day -= timedelta(days=1)
+
+    # Fallback: 7 days ago
+    return datetime.utcnow() - timedelta(days=7)
+
+
+def _market_status() -> dict:
+    """
+    Returns current market status and human-readable label.
+    """
+    now_ist = datetime.now(IST)
+    weekday = now_ist.weekday()   # 0=Mon, 6=Sun
+    hour    = now_ist.hour
+    minute  = now_ist.minute
+
+    is_weekday = weekday < 5
+    after_open  = (hour, minute) >= (9, 15)
+    before_close = (hour, minute) <= (15, 30)
+    is_open = is_weekday and after_open and before_close
+
+    # Find next open day label
+    if is_open:
+        label = "Market Open"
+    elif is_weekday and not after_open:
+        label = f"Pre-market — opens at 9:15 AM IST today"
+    elif is_weekday and not before_close:
+        label = "Market Closed — opens 9:15 AM IST tomorrow"
+    elif weekday == 4:   # Friday after close
+        label = "Market Closed — opens Monday 9:15 AM IST"
+    elif weekday == 5:   # Saturday
+        label = "Market Closed — opens Monday 9:15 AM IST"
+    else:                # Sunday
+        label = "Market Closed — opens tomorrow 9:15 AM IST"
+
+    return {"is_open": is_open, "label": label}
 
 
 def _stock_info(stock):
@@ -60,31 +115,19 @@ def _to_card(rec: Recommendation) -> RecommendationCard:
     )
 
 
-def _is_market_hours() -> bool:
-    """Check if NSE market is currently open (IST 9:15 AM – 3:30 PM, Mon–Fri)."""
-    import pytz
-    ist = pytz.timezone("Asia/Kolkata")
-    now = datetime.now(ist)
-    if now.weekday() >= 5:   # Saturday / Sunday
-        return False
-    market_open  = now.replace(hour=9,  minute=15, second=0, microsecond=0)
-    market_close = now.replace(hour=15, minute=30, second=0, microsecond=0)
-    return market_open <= now <= market_close
-
-
 @router.get("/today", response_model=TodaysPicks)
 async def get_todays_picks(
     limit: int = Query(default=10, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
 ):
-    # Try today first, fall back to last 7 days when market is closed
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    week_ago    = today_start - timedelta(days=7)
+    status = _market_status()
+    last_trading_start = _last_trading_day_start()
 
+    # Always show signals from the most recent trading day
     result = await db.execute(
         select(Recommendation)
         .join(Recommendation.stock)
-        .where(Recommendation.generated_at >= today_start)
+        .where(Recommendation.generated_at >= last_trading_start)
         .where(Recommendation.signal.in_(["BUY", "WATCH"]))
         .where(Recommendation.status == "ACTIVE")
         .order_by(desc(Recommendation.composite_score))
@@ -92,12 +135,12 @@ async def get_todays_picks(
     )
     recs = result.scalars().all()
 
-    # If no picks today, show best active signals from last 7 days
+    # If still nothing (fresh DB / never scanned), look back 30 days
     if not recs:
         result = await db.execute(
             select(Recommendation)
             .join(Recommendation.stock)
-            .where(Recommendation.generated_at >= week_ago)
+            .where(Recommendation.generated_at >= datetime.utcnow() - timedelta(days=30))
             .where(Recommendation.signal.in_(["BUY", "WATCH"]))
             .where(Recommendation.status == "ACTIVE")
             .order_by(desc(Recommendation.composite_score))
@@ -105,23 +148,29 @@ async def get_todays_picks(
         )
         recs = result.scalars().all()
 
-    market_open = _is_market_hours()
-    if not market_open and not recs:
-        note = "Market closed — signals will refresh at 9:30 AM IST on the next trading day."
-    elif not market_open:
-        note = "Market closed — showing most recent active signals."
-    else:
-        note = None
+    # Build scan_date label
+    ist_today = datetime.now(IST).strftime("%Y-%m-%d")
+    scan_label = ist_today
 
-    # Detect market regime from recent Nifty data if available
-    regime = "SIDEWAYS"
+    # Build disclaimer with market status
+    if status["is_open"]:
+        note = "🟢 " + status["label"]
+    else:
+        note = f"🔴 {status['label']}"
+        if recs:
+            # Show what date those signals are from
+            oldest = min(r.generated_at for r in recs)
+            sig_date_ist = pytz.utc.localize(oldest).astimezone(IST).strftime("%d %b %Y")
+            note += f"\n📋 Showing signals from {sig_date_ist}. New signals after next market open."
+
+    full_disclaimer = DISCLAIMER + f"\n\n{note}"
 
     return TodaysPicks(
-        scan_date=datetime.utcnow().strftime("%Y-%m-%d"),
-        market_regime=regime,
+        scan_date=scan_label,
+        market_regime="SIDEWAYS",
         total_scanned=175,
         recommendations=[_to_card(r) for r in recs],
-        disclaimer=DISCLAIMER + (f"\n\n📅 {note}" if note else ""),
+        disclaimer=full_disclaimer,
     )
 
 

@@ -55,7 +55,13 @@ export default function TodaysPicksScreen() {
       </View>
       <Text style={styles.subtitle}>
         {data
-          ? `${picks.length} signals from ${data.total_scanned} stocks scanned`
+          ? picks.length > 0
+            ? `${picks.length} signals from ${data.total_scanned} stocks scanned`
+            : fromDate
+              ? `📋 Signals from ${fromDate}`
+              : marketClosed
+                ? "🔴 Market closed — waiting for next session"
+                : `${picks.length} signals from ${data.total_scanned} stocks`
           : "Loading market data..."}
       </Text>
       <DisclaimerBanner />
@@ -79,7 +85,8 @@ export default function TodaysPicksScreen() {
         <Text style={styles.errorIcon}>📡</Text>
         <Text style={styles.errorTitle}>Backend not reachable</Text>
         <Text style={styles.errorText}>
-          Start the FastAPI server: uvicorn app.main:app --reload
+          Make sure you are connected to the internet. The server is hosted on
+          Railway and runs 24/7.
         </Text>
         <Pressable style={styles.retryButton} onPress={() => refetch()}>
           <Text style={styles.retryText}>Retry</Text>
@@ -88,27 +95,31 @@ export default function TodaysPicksScreen() {
     );
   }
 
+  // Parse market status from disclaimer
+  const marketClosed = data?.disclaimer?.includes("🔴") ?? false;
+
+  // Extract the "Showing signals from DD Mon YYYY" line if present
+  const fromDateMatch = data?.disclaimer?.match(/Showing signals from (.+?)\./);
+  const fromDate = fromDateMatch ? fromDateMatch[1] : null;
+
   if (picks.length === 0) {
-    const isClosed = !data || data.disclaimer.includes("Market closed");
     return (
       <View style={styles.emptyContainer}>
         {renderHeader()}
-        <Text style={styles.emptyIcon}>{isClosed ? "🌙" : "🔍"}</Text>
-        <Text style={styles.emptyTitle}>
-          {isClosed ? "Market is closed" : "No strong setups today"}
-        </Text>
+        <Text style={styles.emptyIcon}>🌙</Text>
+        <Text style={styles.emptyTitle}>Market is Closed</Text>
         <Text style={styles.emptyText}>
-          {isClosed
-            ? "NSE/BSE trading hours are 9:15 AM – 3:30 PM IST, Monday to Friday.\n\nSignals will refresh automatically when the market opens tomorrow."
-            : "The engine found no opportunities meeting minimum quality criteria. This is a valid signal — no trade is better than a bad trade."}
+          NSE/BSE is open Mon–Fri, 9:15 AM – 3:30 PM IST.{"\n\n"}
+          No signals in the database yet — the first scan will run automatically
+          at 9:30 AM IST on the next trading day.
         </Text>
-        {isClosed && (
-          <View style={styles.marketInfoBox}>
-            <Text style={styles.marketInfoText}>⏰ Next scan: 9:30 AM IST</Text>
-            <Text style={styles.marketInfoText}>📅 Mon – Fri only</Text>
-            <Text style={styles.marketInfoText}>🔄 Auto-refreshes on open</Text>
-          </View>
-        )}
+        <View style={styles.marketInfoBox}>
+          <Text style={styles.marketInfoText}>⏰ Next scan: 9:30 AM IST</Text>
+          <Text style={styles.marketInfoText}>📅 Monday – Friday only</Text>
+          <Text style={styles.marketInfoText}>
+            🔄 App refreshes automatically
+          </Text>
+        </View>
       </View>
     );
   }
