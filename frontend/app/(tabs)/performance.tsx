@@ -4,7 +4,7 @@
  * Includes all losing trades — no cherry-picking.
  */
 
-import React from 'react';
+import React from "react";
 import {
   View,
   Text,
@@ -12,16 +12,22 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
-} from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+} from "react-native";
+import { useQuery } from "@tanstack/react-query";
 
-import { fetchPerformanceSummary } from '../../services/api';
-import { StrategyPerformance } from '../../types';
-import { Colors, Spacing, Typography, Radius, Shadow } from '../../constants/theme';
+import { fetchPerformanceSummary } from "../../services/api";
+import { StrategyPerformance } from "../../types";
+import {
+  Colors,
+  Spacing,
+  Typography,
+  Radius,
+  Shadow,
+} from "../../constants/theme";
 
 export default function PerformanceScreen() {
   const { data, isLoading, refetch, isRefetching } = useQuery({
-    queryKey: ['performance'],
+    queryKey: ["performance"],
     queryFn: fetchPerformanceSummary,
     staleTime: 10 * 60 * 1000,
   });
@@ -30,14 +36,29 @@ export default function PerformanceScreen() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.errorText}>Loading performance data...</Text>
       </View>
     );
   }
 
-  if (!data) {
+  if (isError || !data) {
     return (
       <View style={styles.loadingContainer}>
-        <Text style={styles.errorText}>Failed to load performance data</Text>
+        <Text style={{ fontSize: 48, marginBottom: 16 }}>📊</Text>
+        <Text
+          style={[
+            styles.errorText,
+            { fontWeight: "700", fontSize: 16, marginBottom: 8 },
+          ]}
+        >
+          No performance data yet
+        </Text>
+        <Text
+          style={[styles.errorText, { textAlign: "center", maxWidth: 260 }]}
+        >
+          Performance stats appear after the first market scan completes on
+          Monday 9:30 AM IST.
+        </Text>
       </View>
     );
   }
@@ -49,7 +70,11 @@ export default function PerformanceScreen() {
       style={styles.container}
       contentContainerStyle={styles.content}
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />
+        <RefreshControl
+          refreshing={isRefetching}
+          onRefresh={refetch}
+          tintColor={Colors.primary}
+        />
       }
       showsVerticalScrollIndicator={false}
     >
@@ -66,7 +91,7 @@ export default function PerformanceScreen() {
         />
         <MetricCard
           label="Expectancy"
-          value={`${data.expectancy_pct >= 0 ? '+' : ''}${data.expectancy_pct.toFixed(2)}%`}
+          value={`${data.expectancy_pct >= 0 ? "+" : ""}${data.expectancy_pct.toFixed(2)}%`}
           color={isProfit ? Colors.profit : Colors.loss}
           sub="per trade avg"
         />
@@ -94,9 +119,17 @@ export default function PerformanceScreen() {
 
       {/* Summary Row */}
       <View style={styles.summaryRow}>
-        <SummaryPill label="Total Signals" value={data.total_recommendations.toString()} />
+        <SummaryPill
+          label="Total Signals"
+          value={data.total_recommendations.toString()}
+        />
         <SummaryPill label="Active" value={data.active.toString()} />
-        <SummaryPill label="Avg Hold" value={data.avg_holding_days ? `${data.avg_holding_days.toFixed(0)}d` : '—'} />
+        <SummaryPill
+          label="Avg Hold"
+          value={
+            data.avg_holding_days ? `${data.avg_holding_days.toFixed(0)}d` : "—"
+          }
+        />
       </View>
 
       {/* Strategy Performance */}
@@ -104,8 +137,8 @@ export default function PerformanceScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Strategy Performance</Text>
           <Text style={styles.sectionSubtitle}>
-            Weights are updated nightly by the self-learning engine.
-            All losing trades are included.
+            Weights are updated nightly by the self-learning engine. All losing
+            trades are included.
           </Text>
           {data.strategy_performance.map((s) => (
             <StrategyRow key={s.name} strategy={s} />
@@ -119,8 +152,8 @@ export default function PerformanceScreen() {
           <Text style={styles.emptyIcon}>📊</Text>
           <Text style={styles.emptyTitle}>No closed trades yet</Text>
           <Text style={styles.emptyText}>
-            Performance stats will appear once recommendations close (hit target, stop-loss, or expire).
-            Run a scan and check back tomorrow.
+            Performance stats will appear once recommendations close (hit
+            target, stop-loss, or expire). Run a scan and check back tomorrow.
           </Text>
         </View>
       )}
@@ -162,15 +195,26 @@ function StrategyRow({ strategy: s }: { strategy: StrategyPerformance }) {
   return (
     <View style={stratStyles.row}>
       <View style={stratStyles.left}>
-        <Text style={stratStyles.name}>{s.name.replace(/_/g, ' ')}</Text>
+        <Text style={stratStyles.name}>{s.name.replace(/_/g, " ")}</Text>
         <Text style={stratStyles.signals}>{s.total_signals} signals</Text>
       </View>
       <View style={stratStyles.right}>
-        <Text style={[stratStyles.winRate, { color: isGood ? Colors.profit : Colors.loss }]}>
+        <Text
+          style={[
+            stratStyles.winRate,
+            { color: isGood ? Colors.profit : Colors.loss },
+          ]}
+        >
           {s.win_rate.toFixed(1)}% WR
         </Text>
-        <Text style={[stratStyles.pnl, { color: s.avg_pnl >= 0 ? Colors.profit : Colors.loss }]}>
-          {s.avg_pnl >= 0 ? '+' : ''}{s.avg_pnl.toFixed(2)}% avg
+        <Text
+          style={[
+            stratStyles.pnl,
+            { color: s.avg_pnl >= 0 ? Colors.profit : Colors.loss },
+          ]}
+        >
+          {s.avg_pnl >= 0 ? "+" : ""}
+          {s.avg_pnl.toFixed(2)}% avg
         </Text>
       </View>
       <View style={stratStyles.weightContainer}>
@@ -195,7 +239,12 @@ function StrategyRow({ strategy: s }: { strategy: StrategyPerformance }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.bg },
   content: { padding: Spacing.md, paddingBottom: Spacing.xxl },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.bg },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: Colors.bg,
+  },
   title: { ...Typography.h1, marginBottom: Spacing.xs },
   disclaimer: {
     fontSize: 11,
@@ -207,29 +256,39 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
   },
   overviewGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 10,
     marginBottom: Spacing.md,
   },
   summaryRow: {
-    flexDirection: 'row',
+    flexDirection: "row",
     gap: 10,
     marginBottom: Spacing.md,
   },
   section: { marginBottom: Spacing.lg },
   sectionTitle: { ...Typography.h3, marginBottom: 4 },
-  sectionSubtitle: { fontSize: 12, color: Colors.textMuted, marginBottom: Spacing.sm, lineHeight: 17 },
-  emptySection: { alignItems: 'center', paddingTop: Spacing.xl },
+  sectionSubtitle: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    marginBottom: Spacing.sm,
+    lineHeight: 17,
+  },
+  emptySection: { alignItems: "center", paddingTop: Spacing.xl },
   emptyIcon: { fontSize: 48, marginBottom: Spacing.md },
   emptyTitle: { ...Typography.h3, marginBottom: Spacing.sm },
-  emptyText: { ...Typography.bodySmall, textAlign: 'center', lineHeight: 20, maxWidth: 280 },
+  emptyText: {
+    ...Typography.bodySmall,
+    textAlign: "center",
+    lineHeight: 20,
+    maxWidth: 280,
+  },
   errorText: { ...Typography.bodySmall },
 });
 
 const metricStyles = StyleSheet.create({
   card: {
-    width: '48%',
+    width: "48%",
     backgroundColor: Colors.bgCard,
     borderRadius: Radius.md,
     padding: Spacing.md,
@@ -238,19 +297,24 @@ const metricStyles = StyleSheet.create({
     ...Shadow.card,
   },
   label: { fontSize: 12, color: Colors.textMuted, marginBottom: 4 },
-  value: { fontSize: 22, fontWeight: '700' },
+  value: { fontSize: 22, fontWeight: "700" },
   sub: { fontSize: 11, color: Colors.textMuted, marginTop: 2 },
   pill: {
     flex: 1,
     backgroundColor: Colors.bgCard,
     borderRadius: Radius.md,
     padding: Spacing.sm,
-    alignItems: 'center',
+    alignItems: "center",
     borderWidth: 1,
     borderColor: Colors.border,
   },
   pillLabel: { fontSize: 11, color: Colors.textMuted },
-  pillValue: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, marginTop: 2 },
+  pillValue: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: Colors.textPrimary,
+    marginTop: 2,
+  },
 });
 
 const stratStyles = StyleSheet.create({
@@ -262,13 +326,21 @@ const stratStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  left: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  right: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  name: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
+  left: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 4,
+  },
+  right: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  name: { fontSize: 14, fontWeight: "600", color: Colors.textPrimary },
   signals: { fontSize: 12, color: Colors.textMuted },
-  winRate: { fontSize: 14, fontWeight: '700' },
-  pnl: { fontSize: 14, fontWeight: '600' },
-  weightContainer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  winRate: { fontSize: 14, fontWeight: "700" },
+  pnl: { fontSize: 14, fontWeight: "600" },
+  weightContainer: { flexDirection: "row", alignItems: "center", gap: 8 },
   weightLabel: { fontSize: 11, color: Colors.textMuted, width: 40 },
   weightBar: {
     flex: 1,
@@ -277,5 +349,10 @@ const stratStyles = StyleSheet.create({
     borderRadius: 2,
   },
   weightFill: { height: 4, borderRadius: 2 },
-  weightValue: { fontSize: 12, color: Colors.textSecondary, width: 35, textAlign: 'right' },
+  weightValue: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    width: 35,
+    textAlign: "right",
+  },
 });

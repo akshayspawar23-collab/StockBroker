@@ -1,9 +1,7 @@
 /**
  * API client — all backend communication goes through here.
- * Handles errors, offline fallback, and response typing.
  */
-
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError } from "axios";
 import {
   AIQueryResponse,
   PerformanceSummary,
@@ -11,64 +9,88 @@ import {
   RecommendationDetail,
   TodaysPicks,
   QuoteResponse,
-} from '../types';
+} from "../types";
 
-// Update this to your backend URL
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  "https://stockbroker-production-fdcfcf1c.up.railway.app/api/v1";
 
 export const apiClient = axios.create({
   baseURL: BASE_URL,
-  timeout: 30000,
-  headers: { 'Content-Type': 'application/json' },
+  timeout: 60000, // 60s — Railway cold-starts can take 15-20s
+  headers: { "Content-Type": "application/json" },
 });
 
-// Global error handler
+// Retry once on network error or timeout
 apiClient.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
-    if (!error.response) {
-      // Network error — backend not reachable
-      throw new Error('Unable to connect to server. Check your connection.');
+  async (error: AxiosError) => {
+    const config = error.config as any;
+    if (!config || config._retried) {
+      if (!error.response) {
+        throw new Error(
+          "Unable to connect to server. Check your internet connection and try again.",
+        );
+      }
+      const message =
+        (error.response.data as any)?.detail || "An error occurred";
+      throw new Error(message);
     }
-    const message = (error.response.data as any)?.detail || 'An error occurred';
-    throw new Error(message);
-  }
+    // Retry once after 3 seconds
+    config._retried = true;
+    await new Promise((r) => setTimeout(r, 3000));
+    return apiClient(config);
+  },
 );
+
+/** Ping the server on app start so Railway wakes up before the user hits a screen. */
+export const warmupServer = async (): Promise<void> => {
+  try {
+    await axios.get(`${BASE_URL.replace("/api/v1", "")}/health`, {
+      timeout: 60000,
+    });
+  } catch {
+    // Ignore — warmup is best-effort
+  }
+};
 
 // ── Recommendations ───────────────────────────────────────────────────────────
 
 export const fetchTodaysPicks = async (): Promise<TodaysPicks> => {
-  const { data } = await apiClient.get('/recommendations/today');
+  const { data } = await apiClient.get("/recommendations/today");
   return data;
 };
 
 export const fetchActiveRecommendations = async (
-  signal?: string
+  signal?: string,
 ): Promise<RecommendationCard[]> => {
   const params = signal ? { signal } : {};
-  const { data } = await apiClient.get('/recommendations/active', { params });
+  const { data } = await apiClient.get("/recommendations/active", { params });
   return data;
 };
 
 export const fetchRecommendationDetail = async (
-  id: number
+  id: number,
 ): Promise<RecommendationDetail> => {
   const { data } = await apiClient.get(`/recommendations/${id}`);
   return data;
 };
 
-export const fetchPerformanceSummary = async (): Promise<PerformanceSummary> => {
-  const { data } = await apiClient.get('/recommendations/performance/summary');
-  return data;
-};
+export const fetchPerformanceSummary =
+  async (): Promise<PerformanceSummary> => {
+    const { data } = await apiClient.get(
+      "/recommendations/performance/summary",
+    );
+    return data;
+  };
 
 // ── AI Intelligence ───────────────────────────────────────────────────────────
 
 export const askAI = async (
   question: string,
-  symbols?: string[]
+  symbols?: string[],
 ): Promise<AIQueryResponse> => {
-  const { data } = await apiClient.post('/ai/ask', { question, symbols });
+  const { data } = await apiClient.post("/ai/ask", { question, symbols });
   return data;
 };
 
@@ -76,7 +98,7 @@ export const askAI = async (
 
 export const fetchQuote = async (
   symbol: string,
-  exchange = 'NSE'
+  exchange = "NSE",
 ): Promise<QuoteResponse> => {
   const { data } = await apiClient.get(`/stocks/${symbol}/quote`, {
     params: { exchange },
@@ -85,13 +107,15 @@ export const fetchQuote = async (
 };
 
 export const searchStocks = async (query: string) => {
-  const { data } = await apiClient.get('/stocks/search', { params: { q: query } });
+  const { data } = await apiClient.get("/stocks/search", {
+    params: { q: query },
+  });
   return data;
 };
 
 // ── Scanner ───────────────────────────────────────────────────────────────────
 
 export const triggerScan = async () => {
-  const { data } = await apiClient.post('/scanner/run');
+  const { data } = await apiClient.post("/scanner/run");
   return data;
 };
