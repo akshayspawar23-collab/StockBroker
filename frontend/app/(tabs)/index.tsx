@@ -89,15 +89,26 @@ export default function TodaysPicksScreen() {
   }
 
   if (picks.length === 0) {
+    const isClosed = !data || data.disclaimer.includes("Market closed");
     return (
       <View style={styles.emptyContainer}>
         {renderHeader()}
-        <Text style={styles.emptyIcon}>🔍</Text>
-        <Text style={styles.emptyTitle}>No strong setups today</Text>
-        <Text style={styles.emptyText}>
-          The engine found no opportunities meeting minimum quality criteria.
-          This is a valid signal — no trade is better than a bad trade.
+        <Text style={styles.emptyIcon}>{isClosed ? "🌙" : "🔍"}</Text>
+        <Text style={styles.emptyTitle}>
+          {isClosed ? "Market is closed" : "No strong setups today"}
         </Text>
+        <Text style={styles.emptyText}>
+          {isClosed
+            ? "NSE/BSE trading hours are 9:15 AM – 3:30 PM IST, Monday to Friday.\n\nSignals will refresh automatically when the market opens tomorrow."
+            : "The engine found no opportunities meeting minimum quality criteria. This is a valid signal — no trade is better than a bad trade."}
+        </Text>
+        {isClosed && (
+          <View style={styles.marketInfoBox}>
+            <Text style={styles.marketInfoText}>⏰ Next scan: 9:30 AM IST</Text>
+            <Text style={styles.marketInfoText}>📅 Mon – Fri only</Text>
+            <Text style={styles.marketInfoText}>🔄 Auto-refreshes on open</Text>
+          </View>
+        )}
       </View>
     );
   }
@@ -183,5 +194,20 @@ const styles = StyleSheet.create({
     maxWidth: 280,
     marginTop: Spacing.sm,
     lineHeight: 20,
+  },
+  marketInfoBox: {
+    marginTop: Spacing.lg,
+    backgroundColor: Colors.bgCard,
+    borderRadius: 12,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: "center",
+    gap: 8,
+  },
+  marketInfoText: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontWeight: "500",
   },
 });

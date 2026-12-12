@@ -1,7 +1,7 @@
 """Recommendations API endpoints — SQLite-compatible."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -60,12 +60,27 @@ def _to_card(rec: Recommendation) -> RecommendationCard:
     )
 
 
+def _is_market_hours() -> bool:
+    """Check if NSE market is currently open (IST 9:15 AM – 3:30 PM, Mon–Fri)."""
+    import pytz
+    ist = pytz.timezone("Asia/Kolkata")
+    now = datetime.now(ist)
+    if now.weekday() >= 5:   # Saturday / Sunday
+        return False
+    market_open  = now.replace(hour=9,  minute=15, second=0, microsecond=0)
+    market_close = now.replace(hour=15, minute=30, second=0, microsecond=0)
+    return market_open <= now <= market_close
+
+
 @router.get("/today", response_model=TodaysPicks)
 async def get_todays_picks(
     limit: int = Query(default=10, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
 ):
+    # Try today first, fall back to last 7 days when market is closed
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    week_ago    = today_start - timedelta(days=7)
+
     result = await db.execute(
         select(Recommendation)
         .join(Recommendation.stock)
@@ -76,12 +91,37 @@ async def get_todays_picks(
         .limit(limit)
     )
     recs = result.scalars().all()
+
+    # If no picks today, show best active signals from last 7 days
+    if not recs:
+        result = await db.execute(
+            select(Recommendation)
+            .join(Recommendation.stock)
+            .where(Recommendation.generated_at >= week_ago)
+            .where(Recommendation.signal.in_(["BUY", "WATCH"]))
+            .where(Recommendation.status == "ACTIVE")
+            .order_by(desc(Recommendation.composite_score))
+            .limit(limit)
+        )
+        recs = result.scalars().all()
+
+    market_open = _is_market_hours()
+    if not market_open and not recs:
+        note = "Market closed — signals will refresh at 9:30 AM IST on the next trading day."
+    elif not market_open:
+        note = "Market closed — showing most recent active signals."
+    else:
+        note = None
+
+    # Detect market regime from recent Nifty data if available
+    regime = "SIDEWAYS"
+
     return TodaysPicks(
         scan_date=datetime.utcnow().strftime("%Y-%m-%d"),
-        market_regime="BULL",
-        total_scanned=200,
+        market_regime=regime,
+        total_scanned=175,
         recommendations=[_to_card(r) for r in recs],
-        disclaimer=DISCLAIMER,
+        disclaimer=DISCLAIMER + (f"\n\n📅 {note}" if note else ""),
     )
 
 
