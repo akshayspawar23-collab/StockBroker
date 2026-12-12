@@ -26,7 +26,7 @@ import {
 } from "../../constants/theme";
 
 export default function PerformanceScreen() {
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ["performance"],
     queryFn: fetchPerformanceSummary,
     staleTime: 10 * 60 * 1000,
