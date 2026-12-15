@@ -7,10 +7,12 @@ from typing import List, Optional
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, desc
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.base import get_db
-from app.models.stock import Recommendation, Stock, StrategyWeight
+from app.models.stock import MarketCondition, Recommendation, Stock, StrategyWeight
 from app.schemas.recommendation import (
     RecommendationCard,
     RecommendationDetail,
@@ -28,6 +30,15 @@ DISCLAIMER = (
 )
 
 IST = pytz.timezone("Asia/Kolkata")
+
+NSE_MARKET_OPEN = (9, 15)
+NSE_MARKET_CLOSE = (15, 30)
+
+
+def _nse_holidays() -> set:
+    """NSE trading holidays, overridable via NSE_HOLIDAYS env (comma-separated YYYY-MM-DD)."""
+    raw = settings.NSE_HOLIDAYS or ""
+    return {d.strip() for d in raw.split(",") if d.strip()}
 
 
 def _last_trading_day_start() -> datetime:
@@ -53,33 +64,40 @@ def _last_trading_day_start() -> datetime:
 
 def _market_status() -> dict:
     """
-    Returns current market status and human-readable label.
+    Returns current NSE market status and a human-readable label.
+
+    Session: Mon–Fri 09:15–15:30 IST, excluding NSE trading holidays.
     """
     now_ist = datetime.now(IST)
     weekday = now_ist.weekday()   # 0=Mon, 6=Sun
-    hour    = now_ist.hour
-    minute  = now_ist.minute
+    today_iso = now_ist.strftime("%Y-%m-%d")
+    is_trading_day = weekday < 5 and today_iso not in _nse_holidays()
 
-    is_weekday = weekday < 5
-    after_open  = (hour, minute) >= (9, 15)
-    before_close = (hour, minute) <= (15, 30)
-    is_open = is_weekday and after_open and before_close
+    clock = (now_ist.hour, now_ist.minute)
+    after_open = clock >= NSE_MARKET_OPEN
+    before_close = clock <= NSE_MARKET_CLOSE
+    is_open = is_trading_day and after_open and before_close
 
-    # Find next open day label
     if is_open:
         label = "Market Open"
-    elif is_weekday and not after_open:
-        label = f"Pre-market — opens at 9:15 AM IST today"
-    elif is_weekday and not before_close:
+        state = "OPEN"
+    elif is_trading_day and not after_open:
+        label = "Pre-market — NSE opens at 9:15 AM IST today"
+        state = "PRE_MARKET"
+    elif is_trading_day and not before_close:
         label = "Market Closed — opens 9:15 AM IST tomorrow"
+        state = "CLOSED"
     elif weekday == 4:   # Friday after close
         label = "Market Closed — opens Monday 9:15 AM IST"
-    elif weekday == 5:   # Saturday
+        state = "CLOSED"
+    elif weekday == 5:    # Saturday
         label = "Market Closed — opens Monday 9:15 AM IST"
-    else:                # Sunday
-        label = "Market Closed — opens tomorrow 9:15 AM IST"
+        state = "CLOSED"
+    else:                 # Sunday or holiday
+        label = "Market Closed — opens next trading day 9:15 AM IST"
+        state = "CLOSED"
 
-    return {"is_open": is_open, "label": label}
+    return {"is_open": is_open, "state": state, "label": label}
 
 
 def _stock_info(stock):
@@ -123,9 +141,23 @@ async def get_todays_picks(
     status = _market_status()
     last_trading_start = _last_trading_day_start()
 
+    # Real universe size — no hardcoded counts
+    universe_res = await db.execute(
+        select(func.count(Stock.id)).where(Stock.is_active == True)
+    )
+    total_scanned = universe_res.scalar() or 0
+
+    # Real regime from the latest scan snapshot (fallback: SIDEWAYS)
+    regime_res = await db.execute(
+        select(MarketCondition).order_by(desc(MarketCondition.date)).limit(1)
+    )
+    latest_condition = regime_res.scalar_one_or_none()
+    market_regime = (latest_condition.regime if latest_condition else None) or "SIDEWAYS"
+
     # Always show signals from the most recent trading day
     result = await db.execute(
         select(Recommendation)
+        .options(selectinload(Recommendation.stock))
         .join(Recommendation.stock)
         .where(Recommendation.generated_at >= last_trading_start)
         .where(Recommendation.signal.in_(["BUY", "WATCH"]))
@@ -139,6 +171,7 @@ async def get_todays_picks(
     if not recs:
         result = await db.execute(
             select(Recommendation)
+            .options(selectinload(Recommendation.stock))
             .join(Recommendation.stock)
             .where(Recommendation.generated_at >= datetime.utcnow() - timedelta(days=30))
             .where(Recommendation.signal.in_(["BUY", "WATCH"]))
@@ -152,9 +185,17 @@ async def get_todays_picks(
     ist_today = datetime.now(IST).strftime("%Y-%m-%d")
     scan_label = ist_today
 
+    # Most recent signal timestamp — tells the user how fresh the data is
+    last_scan_res = await db.execute(
+        select(func.max(Recommendation.generated_at))
+    )
+    last_scan_at = last_scan_res.scalar()
+
     # Build disclaimer with market status
-    if status["is_open"]:
+    if status["state"] == "OPEN":
         note = "🟢 " + status["label"]
+    elif status["state"] == "PRE_MARKET":
+        note = "🟠 " + status["label"]
     else:
         note = f"🔴 {status['label']}"
         if recs:
@@ -167,8 +208,12 @@ async def get_todays_picks(
 
     return TodaysPicks(
         scan_date=scan_label,
-        market_regime="SIDEWAYS",
-        total_scanned=175,
+        market_regime=market_regime,
+        total_scanned=total_scanned,
+        market_open=status["is_open"],
+        market_state=status["state"],
+        market_status_label=status["label"],
+        last_scan_at=last_scan_at,
         recommendations=[_to_card(r) for r in recs],
         disclaimer=full_disclaimer,
     )
@@ -181,6 +226,7 @@ async def get_active_recommendations(
 ):
     stmt = (
         select(Recommendation)
+        .options(selectinload(Recommendation.stock))
         .join(Recommendation.stock)
         .where(Recommendation.status == "ACTIVE")
         .order_by(desc(Recommendation.composite_score))
@@ -203,30 +249,6 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
     active = active_res.scalar() or 0
     closed = total - active
 
-    closed_res = await db.execute(
-        select(Recommendation.realized_pnl_pct)
-        .where(Recommendation.realized_pnl_pct.isnot(None))
-    )
-    pnls = [row[0] for row in closed_res.fetchall()]
-
-    if not pnls:
-        return PerformanceSummary(
-            total_recommendations=total, active=active, closed=0,
-            win_rate_pct=0, avg_profit_pct=0, avg_loss_pct=0,
-            expectancy_pct=0, max_drawdown_pct=0,
-            best_trade_pct=0, worst_trade_pct=0,
-            buy_win_rate=None, watch_win_rate=None,
-            strategy_performance=[], bull_win_rate=None, bear_win_rate=None,
-            avg_holding_days=None, best_sector=None,
-        )
-
-    wins = [p for p in pnls if p > 0]
-    losses = [p for p in pnls if p <= 0]
-    win_rate = len(wins) / len(pnls) * 100
-    avg_profit = sum(wins) / len(wins) if wins else 0
-    avg_loss = sum(losses) / len(losses) if losses else 0
-    expectancy = (win_rate / 100 * avg_profit) + ((1 - win_rate / 100) * avg_loss)
-
     strat_res = await db.execute(select(StrategyWeight))
     strat_weights = strat_res.scalars().all()
     strategy_performance = [
@@ -239,6 +261,31 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
         }
         for sw in strat_weights
     ]
+
+    closed_res = await db.execute(
+        select(Recommendation.realized_pnl_pct)
+        .where(Recommendation.realized_pnl_pct.isnot(None))
+    )
+    pnls = [row[0] for row in closed_res.fetchall()]
+
+    if not pnls:
+        return PerformanceSummary(
+            total_recommendations=total, active=active, closed=closed,
+            win_rate_pct=0, avg_profit_pct=0, avg_loss_pct=0,
+            expectancy_pct=0, max_drawdown_pct=0,
+            best_trade_pct=0, worst_trade_pct=0,
+            buy_win_rate=None, watch_win_rate=None,
+            strategy_performance=strategy_performance,
+            bull_win_rate=None, bear_win_rate=None,
+            avg_holding_days=None, best_sector=None,
+        )
+
+    wins = [p for p in pnls if p > 0]
+    losses = [p for p in pnls if p <= 0]
+    win_rate = len(wins) / len(pnls) * 100
+    avg_profit = sum(wins) / len(wins) if wins else 0
+    avg_loss = sum(losses) / len(losses) if losses else 0
+    expectancy = (win_rate / 100 * avg_profit) + ((1 - win_rate / 100) * avg_loss)
 
     holding_res = await db.execute(
         select(func.avg(Recommendation.actual_holding_days))
@@ -267,6 +314,7 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
 async def get_recommendation_detail(rec_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(Recommendation)
+        .options(selectinload(Recommendation.stock))
         .join(Recommendation.stock)
         .where(Recommendation.id == rec_id)
     )

@@ -77,6 +77,10 @@ class TodaysPicks(BaseModel):
     scan_date: str
     market_regime: str
     total_scanned: int
+    market_open: bool = False
+    market_state: str = "CLOSED"          # OPEN / PRE_MARKET / CLOSED
+    market_status_label: str = ""
+    last_scan_at: Optional[datetime] = None
     recommendations: List[RecommendationCard]
     disclaimer: str
 

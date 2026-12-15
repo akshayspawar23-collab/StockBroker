@@ -1,7 +1,7 @@
 """Seed stock universe and default strategy weights — fully idempotent."""
 from __future__ import annotations
 import logging
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.stock import Stock, StrategyWeight
 from app.services.signals.strategy_scorer import DEFAULT_WEIGHTS
@@ -23,20 +23,19 @@ SECTOR_MAP = {
     "BAJAJFINSV": "Financial Services", "BPCL": "Energy", "BRITANNIA": "FMCG",
     "GRASIM": "Diversified", "HEROMOTOCO": "Automobiles", "HINDALCO": "Metals",
     "INDUSINDBK": "Banking", "JSWSTEEL": "Steel", "M&M": "Automobiles",
-    "EICHERMOT": "Automobiles", "TATAMOTORS": "Automobiles", "TATASTEEL": "Steel",
+    "EICHERMOT": "Automobiles", "TMPV": "Automobiles", "TATASTEEL": "Steel",
     "TATACONSUM": "FMCG", "SBILIFE": "Insurance", "HDFCLIFE": "Insurance",
-    "ICICIGI": "Insurance", "TATAPOWER": "Power", "ZOMATO": "Internet",
+    "ICICIGI": "Insurance", "TATAPOWER": "Power", "ETERNAL": "Internet",
     "IRCTC": "Travel", "DMART": "Retail", "NYKAA": "Retail",
     "DEEPAKNTR": "Chemicals", "PIDILITIND": "Chemicals", "PAGEIND": "Textiles",
     "HAVELLS": "Electricals", "MARICO": "FMCG", "DABUR": "FMCG",
     "GODREJCP": "FMCG", "TRENT": "Retail", "DIXON": "Electronics",
     "POLYCAB": "Electricals", "LTTS": "Technology", "COFORGE": "Technology",
-    "MPHASIS": "Technology", "PERSISTENT": "Technology", "LTIM": "Technology",
-    "ZYDUSLIFE": "Pharma", "IPCALAB": "Pharma", "AJANTPHARMA": "Pharma",
+    "MPHASIS": "Technology", "PERSISTENT": "Technology",
+    "ZYDUSLIFE": "Pharma", "IPCALAB": "Pharma", "AJANTPHARM": "Pharma",
     "BANKBARODA": "Banking", "PNB": "Banking", "FEDERALBNK": "Banking",
     "IDFCFIRSTB": "Banking", "CANBK": "Banking",
-    "RECLTD": "Finance", "PFC": "Finance", "IRFC": "Finance",
-    "RVNL": "Infrastructure", "RAILTEL": "Technology", "IREDA": "Finance",
+    "RECLTD": "Finance", "PFC": "Finance", "IRFC": "Finance",    "RVNL": "Infrastructure", "RAILTEL": "Technology", "IREDA": "Finance",
     "VEDL": "Metals", "NMDC": "Mining", "SAIL": "Steel",
     "ESCORTS": "Automobiles", "ASHOKLEY": "Automobiles", "MOTHERSON": "Auto Parts",
     "APOLLOTYRE": "Tyres", "MRF": "Tyres", "BALKRISIND": "Tyres",
@@ -53,13 +52,13 @@ SECTOR_MAP = {
     "OFSS": "Technology", "ALKEM": "Pharma", "LALPATHLAB": "Healthcare",
     "FORTIS": "Healthcare", "MAXHEALTH": "Healthcare",
     "CUMMINSIND": "Capital Goods", "CONCOR": "Logistics", "BLUEDART": "Logistics",
-    "PIIND": "Chemicals", "MCDOWELL-N": "Beverages",
+    "PIIND": "Chemicals", "UNITDSPR": "Beverages",
     "BERGEPAINT": "Paints", "KANSAINER": "Paints", "ABBOTINDIA": "Pharma",
     "AUROPHARMA": "Pharma", "TORNTPHARM": "Pharma",
     "KEI": "Electricals", "RRKABEL": "Electricals", "FINCABLES": "Electricals",
     "HFCL": "Telecom", "TATAELXSI": "Technology",
     "INTELLECT": "Technology", "CYIENT": "Technology", "KPITTECH": "Technology",
-    "ROUTE": "Technology", "HAPPYFORGET": "Technology",
+    "ROUTE": "Technology", "HAPPYFORGE": "Technology",
     "JKCEMENT": "Cement", "SHREECEM": "Cement", "NUVOCO": "Cement",
     "RAMCOCEM": "Cement", "HEIDELBERG": "Cement",
     "NATIONALUM": "Metals", "MOIL": "Mining", "HINDCOPPER": "Metals",
@@ -67,13 +66,13 @@ SECTOR_MAP = {
     "360ONE": "Financial Services", "IIFL": "Financial Services",
     "CHOLAFIN": "NBFC", "MANAPPURAM": "NBFC", "SHRIRAMFIN": "NBFC",
     "KAJARIACER": "Building Materials", "CENTURYPLY": "Building Materials",
-    "GREENPANEL": "Building Materials", "PLYPLY": "Building Materials",
+    "GREENPANEL": "Building Materials",
     "METROPOLIS": "Healthcare", "THYROCARE": "Healthcare",
     "AMBER": "Consumer Durables", "VGUARD": "Consumer Durables",
     "ORIENTELEC": "Consumer Durables",
-    "SJVN": "Power", "NHPC": "Power", "THDC": "Power", "JSWENERGY": "Power",
+    "SJVN": "Power", "NHPC": "Power", "JSWENERGY": "Power",
     "SOLARINDS": "Chemicals", "NOCIL": "Chemicals",
-    "PRINCEPIPE": "Pipes", "FINOLEX": "Electricals",
+    "PRINCEPIPE": "Pipes",
 }
 
 NIFTY50 = {
@@ -83,11 +82,11 @@ NIFTY50 = {
     "ONGC", "NTPC", "POWERGRID", "COALINDIA", "TECHM", "HCLTECH", "DIVISLAB",
     "DRREDDY", "CIPLA", "APOLLOHOSP", "ADANIENT", "ADANIPORTS", "BAJAJFINSV",
     "BPCL", "BRITANNIA", "GRASIM", "HEROMOTOCO", "HINDALCO", "INDUSINDBK",
-    "JSWSTEEL", "M&M", "EICHERMOT", "TATAMOTORS", "TATASTEEL", "TATACONSUM",
+    "JSWSTEEL", "M&M", "EICHERMOT", "TMPV", "TATASTEEL", "TATACONSUM",
     "SBILIFE", "HDFCLIFE", "ICICIGI",
 }
 
-# 175 unique NSE symbols (duplicates removed: COALINDIA, DRREDDY, ZOMATO, NYKAA, LALPATHLAB)
+# 175 unique NSE symbols (duplicates removed: COALINDIA, DRREDDY, ETERNAL, NYKAA, LALPATHLAB)
 NSE_UNIVERSE = list(dict.fromkeys([
     # Nifty 50 core
     "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "HINDUNILVR", "ITC",
@@ -96,19 +95,19 @@ NSE_UNIVERSE = list(dict.fromkeys([
     "ONGC", "NTPC", "POWERGRID", "COALINDIA", "TECHM", "HCLTECH", "DIVISLAB",
     "DRREDDY", "CIPLA", "APOLLOHOSP", "ADANIENT", "ADANIPORTS", "BAJAJFINSV",
     "BPCL", "BRITANNIA", "GRASIM", "HEROMOTOCO", "HINDALCO", "INDUSINDBK",
-    "JSWSTEEL", "M&M", "EICHERMOT", "TATAMOTORS", "TATASTEEL", "TATACONSUM",
+    "JSWSTEEL", "M&M", "EICHERMOT", "TMPV", "TATASTEEL", "TATACONSUM",
     "SBILIFE", "HDFCLIFE", "ICICIGI",
     # Mid/small cap — consumer & retail
-    "TATAPOWER", "ZOMATO", "IRCTC", "DMART", "NYKAA", "TRENT", "DIXON",
-    "JUBLFOOD", "WESTLIFE", "DEVYANI", "VBL", "RADICO", "MCDOWELL-N",
+    "TATAPOWER", "ETERNAL", "IRCTC", "DMART", "NYKAA", "TRENT", "DIXON",
+    "JUBLFOOD", "WESTLIFE", "DEVYANI", "VBL", "RADICO", "UNITDSPR",
     # Pharma & healthcare
-    "DEEPAKNTR", "PIDILITIND", "ZYDUSLIFE", "IPCALAB", "AJANTPHARMA",
+    "DEEPAKNTR", "PIDILITIND", "ZYDUSLIFE", "IPCALAB", "AJANTPHARM",
     "ALKEM", "LALPATHLAB", "FORTIS", "MAXHEALTH", "ABBOTINDIA",
     "AUROPHARMA", "TORNTPHARM",
     # Technology & IT
-    "PAGEIND", "LTTS", "COFORGE", "MPHASIS", "PERSISTENT", "LTIM",
+    "PAGEIND", "LTTS", "COFORGE", "MPHASIS", "PERSISTENT",
     "OFSS", "TATAELXSI", "INTELLECT", "CYIENT", "KPITTECH", "ROUTE",
-    "HAPPYFORGET", "RAILTEL", "TATACOMM",
+    "HAPPYFORGE", "RAILTEL", "TATACOMM",
     # Banking & finance
     "BANKBARODA", "PNB", "FEDERALBNK", "IDFCFIRSTB", "CANBK",
     "RECLTD", "PFC", "IRFC", "IREDA", "MUTHOOTFIN",
@@ -134,13 +133,13 @@ NSE_UNIVERSE = list(dict.fromkeys([
     # Paints
     "BERGEPAINT", "KANSAINER",
     # Pipes & building materials
-    "ASTRAL", "PRINCEPIPE", "FINOLEX",
-    "KAJARIACER", "CENTURYPLY", "GREENPANEL", "PLYPLY",
+    "ASTRAL", "PRINCEPIPE",
+    "KAJARIACER", "CENTURYPLY", "GREENPANEL",
     # Cement
     "JKCEMENT", "SHREECEM", "NUVOCO", "RAMCOCEM", "HEIDELBERG",
     # Power & renewable
     "CESC", "TORNTPOWER", "ADANIGREEN", "IEX",
-    "SJVN", "NHPC", "THDC", "JSWENERGY",
+    "SJVN", "NHPC", "JSWENERGY",
     # Capital goods
     "CUMMINSIND",
     # Diagnostics
@@ -149,19 +148,18 @@ NSE_UNIVERSE = list(dict.fromkeys([
 
 
 async def seed_stocks(db: AsyncSession):
-    """Populate stock universe if not already done — idempotent per symbol."""
-    # Fetch all existing symbols in one query
-    result = await db.execute(select(Stock.symbol))
-    existing_symbols = {row[0] for row in result.fetchall()}
+    """Keep the stock universe in sync with the curated NSE list — idempotent."""
+    result = await db.execute(select(Stock.id, Stock.symbol, Stock.is_active))
+    rows = result.fetchall()
+    existing_active = {row[1] for row in rows if row[2]}
+    known_symbols = {row[1] for row in rows}
 
-    new_symbols = [s for s in NSE_UNIVERSE if s not in existing_symbols]
-    if not new_symbols:
-        logger.info("Stock universe already seeded, skipping.")
-        return
+    universe = set(NSE_UNIVERSE)
 
-    logger.info(f"Seeding {len(new_symbols)} new NSE stocks...")
+    # Insert newly curated symbols
+    new_symbols = sorted(universe - known_symbols)
     for sym in new_symbols:
-        stock = Stock(
+        db.add(Stock(
             symbol=sym,
             exchange="NSE",
             name=sym,
@@ -169,8 +167,26 @@ async def seed_stocks(db: AsyncSession):
             yfinance_symbol=f"{sym}.NS",
             is_active=True,
             is_nifty50=sym in NIFTY50,
+        ))
+
+    # Reactivate curated symbols that were previously disabled
+    reactivate = sorted(universe & (known_symbols - existing_active))
+    for sym in reactivate:
+        await db.execute(
+            update(Stock).where(Stock.symbol == sym).values(is_active=True)
         )
-        db.add(stock)
+
+    # Deactivate stale rows (renamed/delisted symbols) so scans stop hitting them
+    stale = sorted(existing_active - universe)
+    for sym in stale:
+        await db.execute(
+            update(Stock).where(Stock.symbol == sym).values(is_active=False)
+        )
+
+    if new_symbols:
+        logger.info(f"Seeding {len(new_symbols)} new NSE stocks...")
+    if stale:
+        logger.info(f"Deactivating {len(stale)} stale symbols: {', '.join(stale)}")
 
     # Seed strategy weights only if none exist yet
     result = await db.execute(select(StrategyWeight).limit(1))
@@ -184,4 +200,7 @@ async def seed_stocks(db: AsyncSession):
         logger.info(f"Seeded {len(DEFAULT_WEIGHTS)} strategy weights.")
 
     await db.commit()
-    logger.info(f"✅ Seeded {len(new_symbols)} stocks successfully.")
+    logger.info(
+        f"✅ Universe synced: {len(universe)} curated symbols "
+        f"({len(new_symbols)} added, {len(reactivate)} reactivated, {len(stale)} deactivated)."
+    )

@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.stock import Recommendation, RecommendationStatus, StrategyOutcome
@@ -42,8 +43,8 @@ class OutcomeTracker:
         # Load all ACTIVE recommendations
         stmt = (
             select(Recommendation)
+            .options(selectinload(Recommendation.stock))
             .where(Recommendation.status == RecommendationStatus.ACTIVE)
-            .join(Recommendation.stock)
         )
         rows = await db.execute(stmt)
         active_recs: List[Recommendation] = rows.scalars().all()
@@ -76,7 +77,7 @@ class OutcomeTracker:
         stock = rec.stock
 
         # Get current price
-        quote = await self.provider.get_quote(stock.symbol, stock.exchange.value)
+        quote = await self.provider.get_quote(stock.symbol, stock.exchange)
         current_price = quote.ltp
         now = datetime.utcnow()
 

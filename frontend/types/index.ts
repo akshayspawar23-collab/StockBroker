@@ -2,14 +2,14 @@
  * Core TypeScript types — mirrors backend Pydantic schemas.
  */
 
-export type SignalType = 'BUY' | 'WATCH' | 'EXIT' | 'HOLD' | 'NO_TRADE';
+export type SignalType = "BUY" | "WATCH" | "EXIT" | "HOLD" | "NO_TRADE";
 export type RecommendationStatus =
-  | 'ACTIVE'
-  | 'TARGET1_HIT'
-  | 'TARGET2_HIT'
-  | 'STOPLOSS_HIT'
-  | 'EXPIRED'
-  | 'MANUAL_EXIT';
+  | "ACTIVE"
+  | "TARGET1_HIT"
+  | "TARGET2_HIT"
+  | "STOPLOSS_HIT"
+  | "EXPIRED"
+  | "MANUAL_EXIT";
 
 export interface StockInfo {
   id: number;
@@ -65,6 +65,10 @@ export interface TodaysPicks {
   scan_date: string;
   market_regime: string;
   total_scanned: number;
+  market_open: boolean;
+  market_state: "OPEN" | "PRE_MARKET" | "CLOSED";
+  market_status_label: string;
+  last_scan_at?: string | null;
   recommendations: RecommendationCard[];
   disclaimer: string;
 }

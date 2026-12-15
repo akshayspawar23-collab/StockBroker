@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     DISCLAIMER_ENABLED: bool = True
     SEBI_RA_NUMBER: str = ""
 
+    # NSE trading holidays (comma-separated ISO dates), e.g.
+    # "2026-01-26,2026-03-04". Empty = weekday-only check.
+    NSE_HOLIDAYS: str = ""
+
     # Railway / production
     PORT: int = 8000
 

@@ -45,6 +45,13 @@ export default function TodaysPicksScreen() {
     router.push(`/recommendation/${id}`);
   }, []);
 
+  // Derived market-state fields (explicit API fields, not disclaimer text)
+  const marketState = data?.market_state ?? "CLOSED";
+  const marketStatusLabel = data?.market_status_label ?? "";
+  const scannedCount = data?.total_scanned ?? 0;
+  const fromDateMatch = data?.disclaimer?.match(/Showing signals from (.+?)\./);
+  const fromDate = fromDateMatch ? fromDateMatch[1] : null;
+
   const renderHeader = () => (
     <View style={styles.headerContainer}>
       <View style={styles.titleRow}>
@@ -59,9 +66,9 @@ export default function TodaysPicksScreen() {
             ? `${picks.length} signals from ${data.total_scanned} stocks scanned`
             : fromDate
               ? `📋 Signals from ${fromDate}`
-              : marketClosed
-                ? "🔴 Market closed — waiting for next session"
-                : `${picks.length} signals from ${data.total_scanned} stocks`
+              : marketState === "OPEN"
+                ? `No signals yet — scanning ${data.total_scanned} NSE stocks`
+                : marketStatusLabel || "Market closed"
           : "Loading market data..."}
       </Text>
       <DisclaimerBanner />
@@ -73,7 +80,7 @@ export default function TodaysPicksScreen() {
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={Colors.primary} />
         <Text style={styles.loadingText}>
-          Scanning {data?.total_scanned ?? 175} stocks...
+          Scanning {scannedCount || 175} stocks...
         </Text>
       </View>
     );
@@ -95,23 +102,33 @@ export default function TodaysPicksScreen() {
     );
   }
 
-  // Parse market status from disclaimer
-  const marketClosed = data?.disclaimer?.includes("🔴") ?? false;
-
-  // Extract the "Showing signals from DD Mon YYYY" line if present
-  const fromDateMatch = data?.disclaimer?.match(/Showing signals from (.+?)\./);
-  const fromDate = fromDateMatch ? fromDateMatch[1] : null;
+  // Parse legacy fallback (only when explicit fields are missing)
+  const marketClosed = data?.market_state
+    ? data.market_state === "CLOSED"
+    : (data?.disclaimer?.includes("🔴") ?? false);
 
   if (picks.length === 0) {
+    const marketOpen = data?.market_open ?? marketClosed === false;
+    const preMarket = marketState === "PRE_MARKET";
     return (
       <View style={styles.emptyContainer}>
         {renderHeader()}
-        <Text style={styles.emptyIcon}>🌙</Text>
-        <Text style={styles.emptyTitle}>Market is Closed</Text>
+        <Text style={styles.emptyIcon}>
+          {marketOpen ? "📈" : preMarket ? "🌅" : "🌙"}
+        </Text>
+        <Text style={styles.emptyTitle}>
+          {marketOpen
+            ? "No Signals Yet"
+            : preMarket
+              ? "Pre-Market"
+              : "Market is Closed"}
+        </Text>
         <Text style={styles.emptyText}>
-          NSE/BSE is open Mon–Fri, 9:15 AM – 3:30 PM IST.{"\n\n"}
-          No signals in the database yet — the first scan will run automatically
-          at 9:30 AM IST on the next trading day.
+          {marketOpen
+            ? `NSE is open. Signals appear here as the scanner completes its pass over ${scannedCount} stocks.`
+            : preMarket
+              ? "NSE opens at 9:15 AM IST today. The first scan runs at 9:30 AM IST."
+              : "NSE/BSE trades Mon–Fri, 9:15 AM – 3:30 PM IST.\n\nSignals are kept from the last session until the next scan."}
         </Text>
         <View style={styles.marketInfoBox}>
           <Text style={styles.marketInfoText}>⏰ Next scan: 9:30 AM IST</Text>

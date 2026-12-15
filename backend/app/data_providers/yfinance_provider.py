@@ -25,6 +25,16 @@ logger = logging.getLogger(__name__)
 # NSE suffix ".NS", BSE suffix ".BO"
 _EXCHANGE_SUFFIX = {"NSE": ".NS", "BSE": ".BO"}
 
+# Index benchmarks are NOT suffixed on Yahoo — they use caret tickers.
+# Mapping common alias names to the correct Yahoo index symbols.
+_INDEX_SYMBOLS = {
+    "NIFTY50": "^NSEI",
+    "NIFTY": "^NSEI",
+    "NSEI": "^NSEI",
+    "BANKNIFTY": "^NSEBANK",
+    "SENSEX": "^BSESN",
+}
+
 # Top 500 NSE stocks by approximate market cap (symbol list for initial universe)
 # This is populated from NSE's publicly available bhavcopy / indices data
 NSE_TOP_SYMBOLS = [
@@ -34,10 +44,10 @@ NSE_TOP_SYMBOLS = [
     "ONGC", "NTPC", "POWERGRID", "COALINDIA", "TECHM", "HCLTECH", "DIVISLAB",
     "DRREDDY", "CIPLA", "APOLLOHOSP", "ADANIENT", "ADANIPORTS", "BAJAJFINSV",
     "BPCL", "BRITANNIA", "GRASIM", "HEROMOTOCO", "HINDALCO", "INDUSINDBK",
-    "JSWSTEEL", "M&M", "EICHERMOT", "TATAMOTORS", "TATASTEEL", "TATACONSUM",
-    "SBILIFE", "HDFC", "HDFCLIFE", "ICICIGI", "PIIND", "MUTHOOTFIN", "PAGEIND",
-    "MCDOWELL-N", "BERGEPAINT", "HAVELLS", "MARICO", "DABUR", "GODREJCP",
-    "TRENT", "NYKAA", "DMART", "ZOMATO", "PAYTM", "POLICYBZR", "IRCTC",
+    "JSWSTEEL", "M&M", "EICHERMOT", "TMPV", "TATASTEEL", "TATACONSUM",
+    "SBILIFE", "HDFCLIFE", "ICICIGI", "PIIND", "MUTHOOTFIN", "PAGEIND",
+    "UNITDSPR", "BERGEPAINT", "HAVELLS", "MARICO", "DABUR", "GODREJCP",
+    "TRENT", "NYKAA", "DMART", "ETERNAL", "PAYTM", "POLICYBZR", "IRCTC",
     "DEEPAKNTR", "PIDILITIND", "ABBOTINDIA", "AUROPHARMA", "TORNTPHARM",
     "ALKEM", "LALPATHLAB", "METROPOLIS", "FORTIS", "NARAYANA", "MAXHEALTH",
     "CUMMINSIND", "VOLTAS", "BLUEDART", "CONCOR", "VBL", "RADICO",
@@ -46,17 +56,17 @@ NSE_TOP_SYMBOLS = [
     "BANKBARODA", "PNB", "CANBK", "FEDERALBNK", "IDFCFIRSTB",
     "MFSL", "ABSLAMC", "NUVOCO", "JKCEMENT", "SHREECEM",
     "VEDL", "NMDC", "SAIL", "MOIL", "NATIONALUM",
-    "LTTS", "COFORGE", "MPHASIS", "PERSISTENT", "LTIM",
-    "ZYDUSLIFE", "IPCALAB", "AJANTPHARMA", "NATCOPHARM", "GLENMARK",
+    "LTTS", "COFORGE", "MPHASIS", "PERSISTENT",
+    "ZYDUSLIFE", "IPCALAB", "AJANTPHARM", "NATCOPHARM", "GLENMARK",
     "ESCORTS", "ASHOKLEY", "FORCE", "MOTHERSON", "BALKRISIND",
     "APOLLOTYRE", "MRF", "CEATLTD", "JKTYRE", "GOODYEAR",
     "PHOENIXLTD", "SOBHA", "PRESTIGE", "GODREJPROP", "OBEROIRLTY",
-    "JUBILANT", "SRF", "NOCIL", "AAPL", "BASF",
-    "ASTRAL", "SUPREMEIND", "FINOLEX", "PRINCEPIPE",
+    "JUBILANT", "SRF", "NOCIL", "BASF",
+    "ASTRAL", "SUPREMEIND", "PRINCEPIPE",
     "DIXON", "AMBER", "VGUARD", "CROMPTON", "POLYCAB",
     "TATAPOWER", "CESC", "TORNTPOWER", "ADANIGREEN", "GREENKO",
     "IEX", "CAMS", "CDSL", "BSE", "MCX",
-    "IREDA", "NHPC", "SJVN", "THDC",
+    "IREDA", "NHPC", "SJVN",
     "OFSS", "RINFRA", "360ONE", "IIFL", "MOTILALOFS",
     "ANGELONE", "FINCABLES", "KEI", "RRKABEL",
     "NIFTY50", "BANKNIFTY",
@@ -72,8 +82,11 @@ class YFinanceProvider(MarketDataProvider):
     SOURCE_NAME = "Yahoo Finance (15-min delayed)"
 
     def _yf_symbol(self, symbol: str, exchange: str) -> str:
-        suffix = _EXCHANGE_SUFFIX.get(exchange.upper(), ".NS")
-        clean = symbol.upper().replace("&", "%26")
+        clean = symbol.upper().strip()
+        # Index benchmarks (e.g. NIFTY50 → ^NSEI) — never suffixed
+        if clean in _INDEX_SYMBOLS or clean.startswith("^"):
+            return _INDEX_SYMBOLS.get(clean, clean)
+        suffix = _EXCHANGE_SUFFIX.get((exchange or "NSE").upper(), ".NS")
         return f"{clean}{suffix}"
 
     async def get_quote(self, symbol: str, exchange: str = "NSE") -> Quote:
