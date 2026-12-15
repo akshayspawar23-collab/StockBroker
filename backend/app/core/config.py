@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     # Market data
     MARKET_DATA_PROVIDER: str = "yfinance"
 
+    # Yahoo blocks the quoteSummary endpoint from many datacenter IPs with 429/401.
+    # Disable fundamentals on Railway to conserve rate budget (scoring degrades gracefully).
+    SCAN_FETCH_FUNDAMENTALS: bool = True
+
     # Signal engine
     MIN_BUY_SCORE: float = 65.0
     MIN_WATCH_SCORE: float = 50.0

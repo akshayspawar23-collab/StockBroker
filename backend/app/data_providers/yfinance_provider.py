@@ -5,6 +5,7 @@ Data is delayed ~15 minutes for NSE/BSE. This is clearly flagged on every record
 from __future__ import annotations
 
 import asyncio
+import random
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 import logging
@@ -118,6 +119,57 @@ class YFinanceProvider(MarketDataProvider):
         except Exception as e:
             raise DataUnavailableError(self.SOURCE_NAME, symbol, str(e))
 
+    # Retry pacing for datacenter IPs (Yahoo rate-limits cloud hosts with 429s)
+    _RETRY_DELAYS = (2, 8, 25, 60)   # seconds, applied after each empty/blocked result
+
+    async def _download_bars(
+        self,
+        yf_sym: str,
+        start: datetime,
+        end: datetime,
+        interval: str,
+    ) -> pd.DataFrame:
+        """Download OHLCV with retry/backoff. Raises DataUnavailableError on final failure."""
+        loop = asyncio.get_running_loop()
+        last_error: Optional[Exception] = None
+
+        for attempt, delay in enumerate(self._RETRY_DELAYS + (None,), start=1):
+            # Smooth request bursts so Yahoo's edge does not trip mid-scan
+            await asyncio.sleep(random.uniform(0.05, 0.35))
+            try:
+                df: pd.DataFrame = await loop.run_in_executor(
+                    None,
+                    lambda: yf.download(
+                        yf_sym,
+                        start=start.strftime("%Y-%m-%d"),
+                        end=end.strftime("%Y-%m-%d"),
+                        interval=interval,
+                        progress=False,
+                        auto_adjust=True,
+                    ),
+                )
+            except Exception as e:  # network / decode errors
+                last_error = e
+                df = pd.DataFrame()
+
+            if df is not None and not df.empty:
+                return df
+
+            if delay is None:
+                break
+            logger.warning(
+                f"[{yf_sym}] empty/blocked download (attempt {attempt}); "
+                f"retrying in {delay}s"
+            )
+            await asyncio.sleep(delay)
+
+        raise DataUnavailableError(
+            self.SOURCE_NAME,
+            yf_sym,
+            f"No price data after {len(self._RETRY_DELAYS) + 1} attempts "
+            f"(last error: {last_error})",
+        )
+
     async def get_historical_ohlcv(
         self,
         symbol: str,
@@ -128,21 +180,7 @@ class YFinanceProvider(MarketDataProvider):
     ) -> List[OHLCV]:
         yf_sym = self._yf_symbol(symbol, exchange)
         try:
-            loop = asyncio.get_running_loop()
-            df: pd.DataFrame = await loop.run_in_executor(
-                None,
-                lambda: yf.download(
-                    yf_sym,
-                    start=start.strftime("%Y-%m-%d"),
-                    end=end.strftime("%Y-%m-%d"),
-                    interval=interval,
-                    progress=False,
-                    auto_adjust=True,
-                ),
-            )
-
-            if df.empty:
-                raise DataUnavailableError(self.SOURCE_NAME, symbol, "Empty dataframe returned")
+            df = await self._download_bars(yf_sym, start, end, interval)
 
             # Flatten multi-level columns from newer yfinance versions
             if isinstance(df.columns, pd.MultiIndex):

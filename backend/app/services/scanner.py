@@ -53,6 +53,35 @@ class MarketScanner:
     def __init__(self, provider: MarketDataProvider):
         self.provider = provider
         self.engine = EntryExitEngine()
+        # Per-scan OHLCV cache: one download per symbol, reused by the RS pass
+        # and the per-stock pipeline (halves Yahoo request volume per scan).
+        self._bars_cache: Dict[Tuple[str, str, str, str], List] = {}
+        self._consecutive_failures = 0
+        self._failure_abort_threshold = 20   # abort scan when provider is fully blocked
+
+    async def _fetch_bars(
+        self, symbol: str, exchange: str, start: datetime, end: datetime
+    ):
+        """Fetch 1-year daily bars with scan-level memoization (keyed by date)."""
+        key = (symbol, exchange, start.date().isoformat(), end.date().isoformat())
+        cached = self._bars_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            bars = await self.provider.get_historical_ohlcv(
+                symbol, exchange, start, end, interval="1d"
+            )
+        except Exception:
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= self._failure_abort_threshold:
+                raise RuntimeError(
+                    "Market data provider unavailable (20 consecutive failures) — aborting scan"
+                )
+            raise
+        self._consecutive_failures = 0
+        self._bars_cache[key] = bars
+        return bars
+
 
     async def run_full_scan(self, db: AsyncSession) -> List[int]:
         """
@@ -83,7 +112,7 @@ class MarketScanner:
         await self._record_market_condition(db, nifty_close, market_regime, len(universe))
 
         new_rec_ids: List[int] = []
-        semaphore = asyncio.Semaphore(10)  # limit concurrent API calls
+        semaphore = asyncio.Semaphore(3)  # low concurrency — Yahoo rate-limits datacenter IPs
 
         skipped_data = 0
         skipped_low_score = 0
@@ -100,6 +129,8 @@ class MarketScanner:
                     skipped_data += 1
                     logger.warning(f"No data for {stock.symbol}: {str(e)[:200]}")
                     return None
+                except RuntimeError:
+                    raise   # provider fully blocked — abort the scan
                 except Exception as e:
                     failed += 1
                     logger.warning(f"Skipping {stock.symbol}: {e}", exc_info=True)
@@ -109,7 +140,11 @@ class MarketScanner:
                 return result
 
         tasks = [process_stock(stock) for stock in universe]
-        results = await asyncio.gather(*tasks, return_exceptions=False)
+        try:
+            results = await asyncio.gather(*tasks, return_exceptions=False)
+        except RuntimeError as e:
+            logger.error(f"MarketScanner: ABORTED — {e}")
+            return new_rec_ids
 
         new_rec_ids = [r for r in results if r is not None]
         elapsed = (datetime.utcnow() - start_time).total_seconds()
@@ -134,14 +169,12 @@ class MarketScanner:
         Writes through its own DB session so concurrent stock tasks never share
         a single AsyncSession (which is not safe under interleaved commits).
         """
-        # Fetch 1 year of daily data
+        # Fetch 1 year of daily data (cached — shared with the RS pre-pass)
         end = datetime.utcnow()
         start = end - timedelta(days=365)
 
         # stock.exchange is a plain string column — pass it straight through
-        bars = await self.provider.get_historical_ohlcv(
-            stock.symbol, stock.exchange, start, end, interval="1d"
-        )
+        bars = await self._fetch_bars(stock.symbol, stock.exchange, start, end)
 
         if len(bars) < 50:
             return None  # Insufficient history
@@ -167,11 +200,13 @@ class MarketScanner:
             rs_rank_percentile=rs_rank,
         )
 
-        # Get fundamentals (non-blocking — use cached if unavailable)
-        try:
-            fund = await self.provider.get_fundamentals(stock.symbol, stock.exchange)
-        except DataUnavailableError:
-            fund = None
+        # Get fundamentals (optional — frequently blocked on datacenter IPs)
+        fund = None
+        if settings.SCAN_FETCH_FUNDAMENTALS:
+            try:
+                fund = await self.provider.get_fundamentals(stock.symbol, stock.exchange)
+            except DataUnavailableError:
+                fund = None
 
         # Score
         composite = scorer.compute(tech, fund, market_regime)
@@ -362,7 +397,7 @@ class MarketScanner:
         try:
             end = datetime.utcnow()
             start = end - timedelta(days=365)
-            bars = await self.provider.get_historical_ohlcv("NIFTY50", exchange, start, end, "1d")
+            bars = await self._fetch_bars("NIFTY50", exchange, start, end)
             if bars:
                 return pd.Series([b.close for b in bars])
         except Exception as e:
@@ -385,17 +420,17 @@ class MarketScanner:
         if nifty_close is None or len(nifty_close) < 90:
             return {stock.symbol: 50.0 for stock in universe}
 
+        # Same 1-year window as the per-stock pipeline so the scan-level
+        # bar cache serves both passes (one Yahoo download per symbol).
         end = datetime.utcnow()
-        start = end - timedelta(days=120)      # extra buffer for trading days
+        start = end - timedelta(days=365)
         raw_rs: Dict[str, float] = {}
-        semaphore = asyncio.Semaphore(15)
+        semaphore = asyncio.Semaphore(3)   # low concurrency — Yahoo edge limits
 
         async def _fetch_rs(stock: Stock):
             async with semaphore:
                 try:
-                    bars = await self.provider.get_historical_ohlcv(
-                        stock.symbol, stock.exchange, start, end, "1d"
-                    )
+                    bars = await self._fetch_bars(stock.symbol, stock.exchange, start, end)
                     if len(bars) < 90:
                         return
                     close = pd.Series([b.close for b in bars])
@@ -403,6 +438,8 @@ class MarketScanner:
                     from app.ml.features.technical import relative_strength
                     rs = relative_strength(close, bench, 90)
                     raw_rs[stock.symbol] = rs
+                except RuntimeError:
+                    raise   # provider fully blocked — abort the scan
                 except Exception:
                     pass
 
