@@ -9,6 +9,9 @@ import {
   RecommendationDetail,
   TodaysPicks,
   QuoteResponse,
+  Order,
+  OrderCreatePayload,
+  OrderSellPayload,
 } from "../types";
 
 const BASE_URL =
@@ -110,6 +113,31 @@ export const searchStocks = async (query: string) => {
   const { data } = await apiClient.get("/stocks/search", {
     params: { q: query },
   });
+  return data;
+};
+
+// ── Orders / Positions ─────────────────────────────────────────────────────────
+
+export const createOrder = async (
+  payload: OrderCreatePayload,
+): Promise<Order> => {
+  const { data } = await apiClient.post("/orders", payload);
+  return data;
+};
+
+export const fetchOrders = async (
+  status?: "OPEN" | "CLOSED",
+): Promise<Order[]> => {
+  const params = status ? { status } : {};
+  const { data } = await apiClient.get("/orders", { params });
+  return data;
+};
+
+export const sellOrder = async (
+  orderId: number,
+  payload: OrderSellPayload = {},
+): Promise<Order[]> => {
+  const { data } = await apiClient.post(`/orders/${orderId}/sell`, payload);
   return data;
 };
 

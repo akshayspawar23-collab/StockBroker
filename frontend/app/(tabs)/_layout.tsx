@@ -46,6 +46,14 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="orders"
+        options={{
+          title: "My Positions",
+          tabBarLabel: "Positions",
+          tabBarIcon: ({ color }) => <TabIcon emoji="🧾" color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="performance"
         options={{
           title: "Performance",

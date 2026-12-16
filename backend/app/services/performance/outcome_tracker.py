@@ -19,10 +19,40 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.stock import Recommendation, RecommendationStatus, StrategyOutcome
+from app.models.stock import Order, Recommendation, RecommendationStatus, StrategyOutcome
 from app.data_providers.base import MarketDataProvider, DataUnavailableError
 
 logger = logging.getLogger(__name__)
+
+
+async def close_open_orders_for_recommendation(
+    db: AsyncSession, recommendation_id: int, price: float
+) -> int:
+    """Settle every OPEN user order tied to a recommendation that just closed.
+
+    Marks them CLOSED at `price` and stores realized P&L (₹ and %). Never
+    touches already-closed orders. Returns the number of orders settled.
+    """
+    result = await db.execute(
+        select(Order).where(
+            Order.recommendation_id == recommendation_id,
+            Order.status == "OPEN",
+        )
+    )
+    orders = result.scalars().all()
+    now = datetime.utcnow()
+    for order in orders:
+        order.status = "CLOSED"
+        order.sell_price = price
+        order.sold_at = now
+        order.realized_pnl = round((price - order.buy_price) * order.quantity, 2)
+        order.realized_pnl_pct = round((price / order.buy_price - 1) * 100, 2)
+        logger.info(
+            f"Auto-closed order {order.id} ({order.symbol} x{order.quantity}) "
+            f"for rec {recommendation_id} @ {price}: "
+            f"P&L {order.realized_pnl} ({order.realized_pnl_pct}%)"
+        )
+    return len(orders)
 
 
 class OutcomeTracker:
@@ -138,6 +168,7 @@ class OutcomeTracker:
                         actual_holding_days=holding_days,
                     )
                 )
+                await close_open_orders_for_recommendation(db, rec.id, current_price)
                 logger.info(f"Stop-loss triggered for rec {rec.id} ({stock.symbol}): P&L {realized_pnl:.2f}%")
 
             # Target 2 check
@@ -159,6 +190,7 @@ class OutcomeTracker:
                         actual_holding_days=holding_days,
                     )
                 )
+                await close_open_orders_for_recommendation(db, rec.id, current_price)
                 logger.info(f"Target 2 hit for rec {rec.id} ({stock.symbol}): P&L {realized_pnl:.2f}%")
 
             # Target 1 check
@@ -193,6 +225,7 @@ class OutcomeTracker:
                         actual_holding_days=age_days,
                     )
                 )
+                await close_open_orders_for_recommendation(db, rec.id, current_price)
                 logger.info(f"Recommendation {rec.id} expired after {age_days} days")
 
     async def _update_strategy_attribution(self, db: AsyncSession) -> None:

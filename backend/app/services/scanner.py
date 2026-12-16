@@ -304,23 +304,40 @@ class MarketScanner:
         return rec_id
 
     async def _close_active_positions(self, stock: Stock) -> int:
-        """Mark any ACTIVE BUY/WATCH recommendation for this stock as exited."""
+        """Mark any ACTIVE BUY/WATCH recommendation for this stock as exited,
+        and settle any OPEN user orders tied to those recommendations."""
         from sqlalchemy import update
+        from app.services.performance.outcome_tracker import close_open_orders_for_recommendation
         async with AsyncSessionLocal() as db:
             result = await db.execute(
-                update(Recommendation)
+                select(Recommendation)
                 .where(Recommendation.stock_id == stock.id)
                 .where(Recommendation.status == RecommendationStatus.ACTIVE)
                 .where(Recommendation.signal.in_([SignalType.BUY, SignalType.WATCH]))
-                .values(
-                    status=RecommendationStatus.MANUAL_EXIT,
-                    closed_at=datetime.utcnow(),
-                    close_reason="EXIT_SIGNAL",
-                )
             )
-            count = result.rowcount or 0
+            recs = result.scalars().all()
+            closed = 0
+            for rec in recs:
+                exit_price = rec.price_at_signal
+                try:
+                    quote = await self.provider.get_quote(stock.symbol, stock.exchange)
+                    exit_price = quote.ltp
+                except Exception:
+                    pass
+                await db.execute(
+                    update(Recommendation)
+                    .where(Recommendation.id == rec.id)
+                    .values(
+                        status=RecommendationStatus.MANUAL_EXIT,
+                        closed_at=datetime.utcnow(),
+                        close_reason="EXIT_SIGNAL",
+                        close_price=exit_price,
+                    )
+                )
+                await close_open_orders_for_recommendation(db, rec.id, exit_price)
+                closed += 1
             await db.commit()
-            return count
+            return closed
 
     def _build_explanation(
         self,

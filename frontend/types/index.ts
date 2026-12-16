@@ -73,6 +73,45 @@ export interface TodaysPicks {
   disclaimer: string;
 }
 
+export interface Order {
+  id: number;
+  recommendation_id?: number | null;
+  symbol: string;
+  name?: string | null;
+  quantity: number;
+  buy_price: number;
+  bought_at: string;
+  status: "OPEN" | "CLOSED";
+  sell_price?: number | null;
+  sold_at?: string | null;
+  realized_pnl?: number | null;
+  realized_pnl_pct?: number | null;
+  notes?: string | null;
+  current_price?: number | null;
+  unrealized_pnl?: number | null;
+  unrealized_pnl_pct?: number | null;
+  investment_value?: number | null;
+  signal?: string | null;
+  stop_loss?: number | null;
+  target1?: number | null;
+  target2?: number | null;
+  close_reason?: string | null;
+}
+
+export interface OrderCreatePayload {
+  recommendation_id?: number;
+  symbol: string;
+  quantity: number;
+  buy_price: number;
+  bought_at?: string;
+  notes?: string;
+}
+
+export interface OrderSellPayload {
+  sell_price?: number;
+  quantity?: number;
+}
+
 export interface StrategyPerformance {
   name: string;
   win_rate: number;

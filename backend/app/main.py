@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.db.base import engine, Base, AsyncSessionLocal
-from app.api.v1 import recommendations, ai, scanner, stocks
+from app.api.v1 import recommendations, ai, scanner, stocks, orders
 
 logging.basicConfig(
     level=logging.INFO,
@@ -117,6 +117,7 @@ app.include_router(recommendations.router, prefix="/api/v1")
 app.include_router(ai.router, prefix="/api/v1")
 app.include_router(scanner.router, prefix="/api/v1")
 app.include_router(stocks.router, prefix="/api/v1")
+app.include_router(orders.router, prefix="/api/v1")
 
 
 @app.get("/", include_in_schema=False)

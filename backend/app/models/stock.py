@@ -168,3 +168,33 @@ class MarketCondition(Base):
     top_sectors = Column(JSON)
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Order(Base):
+    """A user's actual purchase against a recommendation.
+
+    The recommendation lifecycle tracks the engine's own signal; an Order
+    records what the user really bought, at what price, and stores realized
+    P&L when it is sold (manually or auto-closed by the outcome tracker).
+    """
+    __tablename__ = "orders"
+    id = Column(Integer, primary_key=True, index=True)
+    recommendation_id = Column(Integer, ForeignKey("recommendations.id"), nullable=True, index=True)
+    stock_id = Column(Integer, ForeignKey("stocks.id"), nullable=True, index=True)
+    symbol = Column(String(20), nullable=False, index=True)
+
+    quantity = Column(Float, nullable=False)
+    buy_price = Column(Float, nullable=False)
+    bought_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    status = Column(String(10), default="OPEN", nullable=False, index=True)  # OPEN / CLOSED
+    sell_price = Column(Float)
+    sold_at = Column(DateTime)
+    realized_pnl = Column(Float)       # absolute ₹ P&L for the sold quantity
+    realized_pnl_pct = Column(Float)  # percent vs buy price
+    notes = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_order_status_symbol", "status", "symbol"),
+    )
