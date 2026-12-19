@@ -12,7 +12,7 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -151,6 +151,7 @@ async def _live_prices(symbols: List[str]) -> Dict[str, Optional[float]]:
 @router.post("", response_model=OrderOut)
 async def create_order(
     payload: OrderCreate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     rec: Optional[Recommendation] = None
@@ -187,8 +188,6 @@ async def create_order(
             f"full exit at ₹{rec.target2}; horizon {rec.suggested_holding_days} days."
         )
         plan = (rec.stop_loss, rec.target1, rec.target2, rec.suggested_holding_days, exit_note)
-    else:
-        plan = await _synthesize_exit_plan(stock.symbol, payload.buy_price)
 
     order = Order(
         recommendation_id=rec.id if rec else None,
@@ -204,11 +203,41 @@ async def create_order(
         target2=plan[2] if plan else None,
         suggested_holding_days=plan[3] if plan else None,
         exit_note=(plan[4] if plan else
-                   "No engine plan available — set your own stop discipline and review weekly."),
+                   "Exit plan pending — it is generated shortly after saving; refresh Positions."),
     )
     db.add(order)
     await db.commit()
     await db.refresh(order)
+
+    # Synthesize the exit plan for manual (non-signal) positions in the
+    # background so the HTTP response returns promptly even when Yahoo is
+    # slow/blocked (plan synthesis retries for ~95s in that case).
+    if rec is None:
+        order_id = order.id
+        symbol = stock.symbol
+        buy_price = payload.buy_price
+
+        async def _plan_later() -> None:
+            try:
+                from app.db.base import AsyncSessionLocal
+                async with AsyncSessionLocal() as plan_db:
+                    row = (await plan_db.execute(
+                        select(Order).where(Order.id == order_id)
+                    )).scalar_one_or_none()
+                    if row is None or row.stop_loss is not None:
+                        return
+                    synth = await _synthesize_exit_plan(symbol, buy_price)
+                    if synth:
+                        (row.stop_loss, row.target1, row.target2,
+                         row.suggested_holding_days, row.exit_note) = synth
+                    else:
+                        row.exit_note = ("No engine plan available — set your own stop "
+                                         "discipline and review weekly.")
+                    await plan_db.commit()
+            except Exception as e:
+                logger.warning(f"Background plan synthesis failed for {symbol}: {str(e)[:200]}")
+
+        background_tasks.add_task(_plan_later)
 
     price = None
     try:
