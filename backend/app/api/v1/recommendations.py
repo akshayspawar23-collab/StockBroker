@@ -14,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.base import get_db
-from app.models.stock import MarketCondition, Order, Recommendation, Stock, StrategyWeight
+from app.models.stock import (
+    MarketCondition,
+    Order,
+    Recommendation,
+    RecommendationStatus,
+    Stock,
+    StrategyWeight,
+)
 from app.schemas.recommendation import (
     RecommendationCard,
     RecommendationDetail,
@@ -162,32 +169,29 @@ async def get_todays_picks(
     latest_condition = regime_res.scalar_one_or_none()
     market_regime = (latest_condition.regime if latest_condition else None) or "SIDEWAYS"
 
-    # Always show signals from the most recent trading day
+    # Show every recommendation the engine currently stands behind: signals from
+    # the latest scan first, then still-ACTIVE signals from earlier sessions
+    # (within 30 days) so consistent picks never silently vanish from the list.
     result = await db.execute(
         select(Recommendation)
         .options(selectinload(Recommendation.stock))
         .join(Recommendation.stock)
-        .where(Recommendation.generated_at >= last_trading_start)
+        .where(Recommendation.generated_at >= datetime.utcnow() - timedelta(days=30))
         .where(Recommendation.signal.in_(["BUY", "WATCH"]))
         .where(Recommendation.status == "ACTIVE")
-        .order_by(desc(Recommendation.composite_score))
-        .limit(limit)
+        .order_by(desc(Recommendation.generated_at))
+        .limit(40)
     )
     recs = result.scalars().all()
-
-    # If still nothing (fresh DB / never scanned), look back 30 days
-    if not recs:
-        result = await db.execute(
-            select(Recommendation)
-            .options(selectinload(Recommendation.stock))
-            .join(Recommendation.stock)
-            .where(Recommendation.generated_at >= datetime.utcnow() - timedelta(days=30))
-            .where(Recommendation.signal.in_(["BUY", "WATCH"]))
-            .where(Recommendation.status == "ACTIVE")
-            .order_by(desc(Recommendation.composite_score))
-            .limit(limit)
-        )
-        recs = result.scalars().all()
+    # Fresh-session signals first, then by composite score within each bucket
+    recs = sorted(
+        recs,
+        key=lambda r: (
+            r.generated_at >= last_trading_start,
+            r.composite_score or 0,
+        ),
+        reverse=True,
+    )[:limit]
 
     # Build scan_date label
     ist_today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -241,7 +245,10 @@ async def get_todays_picks(
             # Show what date those signals are from
             oldest = min(r.generated_at for r in recs)
             sig_date_ist = pytz.utc.localize(oldest).astimezone(IST).strftime("%d %b %Y")
-            note += f"\n📋 Showing signals from {sig_date_ist}. New signals after next market open."
+            note += (
+                f"\n📋 Includes signals the engine still stands behind, back to {sig_date_ist}. "
+                "Each card shows its own recommended-since date."
+            )
 
     full_disclaimer = DISCLAIMER + f"\n\n{note}"
 
@@ -387,6 +394,67 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
         best_sector=None,
         **_portfolio_fields(),
     )
+
+
+@router.get("/history/{symbol}")
+async def get_signal_history(symbol: str, db: AsyncSession = Depends(get_db)):
+    """
+    Signal history and consistency for one stock: how long and how strongly the
+    engine has been recommending it, every past signal with its outcome, and
+    the current stance. Lets a user judge whether a stock is consistently
+    recommended before buying.
+    """
+    sym = symbol.upper().strip()
+    stock_res = await db.execute(
+        select(Stock).where(Stock.symbol == sym).limit(1)
+    )
+    stock = stock_res.scalar_one_or_none()
+    if not stock:
+        raise HTTPException(status_code=404, detail=f"Unknown NSE symbol: {symbol}")
+
+    rows = (await db.execute(
+        select(Recommendation)
+        .where(Recommendation.stock_id == stock.id)
+        .order_by(desc(Recommendation.generated_at))
+        .limit(25)
+    )).scalars().all()
+
+    now = datetime.utcnow()
+    active = [r for r in rows if r.status == RecommendationStatus.ACTIVE.value]
+    recent_30d = [r for r in rows if (now - r.generated_at).days <= 30]
+    scores = [r.composite_score or 0 for r in recent_30d]
+
+    stance = "No active signal"
+    tenure_days = None
+    if active:
+        stance = f"{active[0].signal} — active"
+        tenure_days = (now - min(r.generated_at for r in active)).days
+
+    history = [
+        {
+            "signal": r.signal,
+            "score": r.composite_score,
+            "generated_at": r.generated_at,
+            "status": r.status,
+            "close_reason": r.close_reason,
+            "realized_pnl_pct": r.realized_pnl_pct,
+        }
+        for r in rows
+    ]
+
+    return {
+        "symbol": stock.symbol,
+        "name": stock.name,
+        "sector": stock.sector,
+        "current_stance": stance,
+        "active_since_days": tenure_days,
+        "signals_last_30d": len(recent_30d),
+        "buy_signals_last_30d": sum(1 for r in recent_30d if r.signal == "BUY"),
+        "watch_signals_last_30d": sum(1 for r in recent_30d if r.signal == "WATCH"),
+        "avg_score_30d": round(sum(scores) / len(scores), 1) if scores else None,
+        "latest_score": rows[0].composite_score if rows else None,
+        "history": history,
+    }
 
 
 @router.get("/{rec_id}", response_model=RecommendationDetail)

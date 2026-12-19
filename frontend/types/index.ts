@@ -120,6 +120,29 @@ export interface OrderUpdatePayload {
   notes?: string;
 }
 
+export interface SignalHistoryEntry {
+  signal: string;
+  score?: number | null;
+  generated_at: string;
+  status: string;
+  close_reason?: string | null;
+  realized_pnl_pct?: number | null;
+}
+
+export interface SignalHistory {
+  symbol: string;
+  name?: string | null;
+  sector?: string | null;
+  current_stance: string;
+  active_since_days?: number | null;
+  signals_last_30d: number;
+  buy_signals_last_30d: number;
+  watch_signals_last_30d: number;
+  avg_score_30d?: number | null;
+  latest_score?: number | null;
+  history: SignalHistoryEntry[];
+}
+
 export interface StrategyPerformance {
   name: string;
   win_rate: number;

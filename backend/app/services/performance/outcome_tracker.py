@@ -70,6 +70,16 @@ class OutcomeTracker:
         """
         result = {"checked": 0, "target1_hit": 0, "target2_hit": 0, "stoploss_hit": 0, "expired": 0, "errors": 0}
 
+        # Reconciliation: settle OPEN user orders whose linked recommendation has
+        # already closed (e.g. position recorded after the signal expired) so no
+        # position is ever left unmanaged.
+        try:
+            reconciled = await self._reconcile_closed_signal_orders(db)
+            if reconciled:
+                logger.info(f"OutcomeTracker: reconciled {reconciled} order(s) whose signal already closed")
+        except Exception as e:
+            logger.warning(f"Order reconciliation failed: {e}", exc_info=True)
+
         # Load all ACTIVE recommendations
         stmt = (
             select(Recommendation)
@@ -98,6 +108,35 @@ class OutcomeTracker:
         await self._update_strategy_attribution(db)
 
         return result
+
+    async def _reconcile_closed_signal_orders(self, db: AsyncSession) -> int:
+        """Close OPEN orders tied to recommendations that are no longer active."""
+        closed_statuses = [
+            RecommendationStatus.TARGET1_HIT,
+            RecommendationStatus.TARGET2_HIT,
+            RecommendationStatus.STOPLOSS_HIT,
+            RecommendationStatus.EXPIRED,
+            RecommendationStatus.MANUAL_EXIT,
+        ]
+        rows = (await db.execute(
+            select(Order, Recommendation)
+            .join(Recommendation, Recommendation.id == Order.recommendation_id)
+            .where(Order.status == "OPEN")
+            .where(Recommendation.status.in_(closed_statuses))
+        )).all()
+        settled = 0
+        for order, rec in rows:
+            price = rec.close_price or rec.price_at_signal
+            order.status = "CLOSED"
+            order.sell_price = price
+            order.sold_at = rec.closed_at or datetime.utcnow()
+            order.realized_pnl = round((price - order.buy_price) * order.quantity, 2)
+            order.realized_pnl_pct = round((price / order.buy_price - 1) * 100, 2)
+            order.notes = (order.notes or "") + " | settled on signal close"
+            settled += 1
+        if settled:
+            await db.commit()
+        return settled
 
     async def _check_recommendation(self, rec: Recommendation, db: AsyncSession) -> None:
         """

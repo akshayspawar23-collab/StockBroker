@@ -18,7 +18,11 @@ import {
 import { useLocalSearchParams, router } from "expo-router";
 import { useQuery, useMutation } from "@tanstack/react-query";
 
-import { fetchRecommendationDetail, createOrder } from "../../services/api";
+import {
+  fetchRecommendationDetail,
+  fetchSignalHistory,
+  createOrder,
+} from "../../services/api";
 import {
   Colors,
   Spacing,
@@ -47,6 +51,16 @@ export default function RecommendationDetailScreen() {
     queryKey: ["rec-detail", id],
     queryFn: () => fetchRecommendationDetail(Number(id)),
     enabled: !!id,
+  });
+
+  // Signal history & consistency for this stock — answers "is this stock
+  // recommended consistently?" before the user buys.
+  const symbol = rec?.stock.symbol;
+  const { data: history } = useQuery({
+    queryKey: ["signal-history", symbol],
+    queryFn: () => fetchSignalHistory(symbol!),
+    enabled: !!symbol,
+    staleTime: 5 * 60 * 1000,
   });
 
   // ── Mark as Bought (user order entry) ──────────────────────────────────────
@@ -263,6 +277,73 @@ export default function RecommendationDetailScreen() {
           </View>
         )}
 
+      {/* Signal History & Consistency */}
+      {history && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Signal History</Text>
+          <View style={styles.paramGrid}>
+            <ParamRow label="Current stance" value={history.current_stance} />
+            <ParamRow
+              label="Active for"
+              value={
+                history.active_since_days != null
+                  ? `${history.active_since_days} day(s)`
+                  : "—"
+              }
+            />
+            <ParamRow
+              label="Signals (30d)"
+              value={`${history.signals_last_30d} (${history.buy_signals_last_30d} BUY / ${history.watch_signals_last_30d} WATCH)`}
+            />
+            {history.avg_score_30d != null && (
+              <ParamRow
+                label="Avg score (30d)"
+                value={`${history.avg_score_30d}/100`}
+              />
+            )}
+          </View>
+          {history.history.length > 0 && (
+            <View style={{ marginTop: 8 }}>
+              {history.history.slice(0, 6).map((h, idx) => (
+                <View key={idx} style={styles.historyRow}>
+                  <Text style={styles.historyDate}>
+                    {new Date(h.generated_at).toLocaleDateString("en-IN", {
+                      day: "2-digit",
+                      month: "short",
+                    })}{" "}
+                    · {h.signal} · {h.score?.toFixed(0) ?? "—"}/100
+                  </Text>
+                  <Text
+                    style={[
+                      styles.historyStatus,
+                      {
+                        color:
+                          h.status === "ACTIVE"
+                            ? Colors.watch
+                            : h.close_reason === "STOPLOSS"
+                              ? Colors.loss
+                              : Colors.profit,
+                      },
+                    ]}
+                  >
+                    {h.status === "ACTIVE"
+                      ? "still active"
+                      : h.close_reason
+                        ? h.close_reason
+                        : h.status}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+          <Text style={styles.historyHint}>
+            A stock worth acting on tends to stay active across scans. Check
+            that the stance has persisted and scores hold above the signal
+            threshold before buying.
+          </Text>
+        </View>
+      )}
+
       {/* Mark as Bought — records the user's actual purchase for tracking */}
       <Pressable style={styles.buyButton} onPress={openBuyModal}>
         <Text style={styles.buyButtonText}>🧾 Mark as Bought</Text>
@@ -451,6 +532,21 @@ const styles = StyleSheet.create({
     ...Shadow.card,
   },
   sectionTitle: { ...Typography.h3, marginBottom: Spacing.sm },
+  historyRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  historyDate: { fontSize: 12, color: Colors.textSecondary },
+  historyStatus: { fontSize: 12, fontWeight: "700" },
+  historyHint: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    lineHeight: 16,
+    marginTop: Spacing.sm,
+  },
   explanation: { fontSize: 15, color: Colors.textSecondary, lineHeight: 22 },
   paramGrid: { gap: 2 },
   stratRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },

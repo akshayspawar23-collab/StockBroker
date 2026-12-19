@@ -13,6 +13,7 @@ import {
   OrderCreatePayload,
   OrderSellPayload,
   OrderUpdatePayload,
+  SignalHistory,
 } from "../types";
 
 const BASE_URL =
@@ -87,6 +88,15 @@ export const fetchPerformanceSummary =
     );
     return data;
   };
+
+export const fetchSignalHistory = async (
+  symbol: string,
+): Promise<SignalHistory> => {
+  const { data } = await apiClient.get(
+    `/recommendations/history/${encodeURIComponent(symbol)}`,
+  );
+  return data;
+};
 
 // ── AI Intelligence ───────────────────────────────────────────────────────────
 
