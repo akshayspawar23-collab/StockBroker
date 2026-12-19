@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.base import get_db
 from app.data_providers.yfinance_provider import YFinanceProvider
 from app.models.stock import Order, Recommendation, Stock
-from app.schemas.order import OrderCreate, OrderOut, OrderSell
+from app.schemas.order import OrderCreate, OrderOut, OrderSell, OrderUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +328,54 @@ async def sell_order(
         _serialize(r, names.get(r.symbol, r.symbol), None, None)
         for r in out_rows
     ]
+
+
+@router.patch("/{order_id}", response_model=OrderOut)
+async def update_order(
+    order_id: int,
+    payload: OrderUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Correct a recorded purchase (quantity, price, or notes)."""
+    order = (await db.execute(select(Order).where(Order.id == order_id))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "OPEN":
+        raise HTTPException(status_code=409, detail="Only open positions can be edited")
+
+    if payload.quantity is not None:
+        order.quantity = payload.quantity
+    if payload.buy_price is not None:
+        order.buy_price = payload.buy_price
+    if payload.notes is not None:
+        order.notes = payload.notes
+
+    await db.commit()
+    await db.refresh(order)
+
+    price = None
+    try:
+        price = (await _live_prices([order.symbol]))[order.symbol]
+    except Exception:
+        pass
+    names: Dict[str, str] = {}
+    for s in (await db.execute(select(Stock))).scalars():
+        names[s.symbol] = s.name
+    return _serialize(order, names.get(order.symbol, order.symbol), None, price)
+
+
+@router.delete("/{order_id}")
+async def delete_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove an order record entirely (open or closed) — e.g. a mistaken entry."""
+    order = (await db.execute(select(Order).where(Order.id == order_id))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    await db.delete(order)
+    await db.commit()
+    return {"deleted": order_id, "symbol": order.symbol, "status": order.status}
 
 
 @router.get("/disclaimer", include_in_schema=False)

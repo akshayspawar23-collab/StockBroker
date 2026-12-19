@@ -21,6 +21,12 @@ class OrderSell(BaseModel):
     quantity: Optional[float] = Field(default=None, gt=0)
 
 
+class OrderUpdate(BaseModel):
+    quantity: Optional[float] = Field(default=None, gt=0)
+    buy_price: Optional[float] = Field(default=None, gt=0)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
 class OrderOut(BaseModel):
     id: int
     recommendation_id: Optional[int] = None

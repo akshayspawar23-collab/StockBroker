@@ -12,6 +12,7 @@ import {
   Order,
   OrderCreatePayload,
   OrderSellPayload,
+  OrderUpdatePayload,
 } from "../types";
 
 const BASE_URL =
@@ -139,6 +140,18 @@ export const sellOrder = async (
 ): Promise<Order[]> => {
   const { data } = await apiClient.post(`/orders/${orderId}/sell`, payload);
   return data;
+};
+
+export const updateOrder = async (
+  orderId: number,
+  payload: OrderUpdatePayload,
+): Promise<Order> => {
+  const { data } = await apiClient.patch(`/orders/${orderId}`, payload);
+  return data;
+};
+
+export const deleteOrder = async (orderId: number): Promise<void> => {
+  await apiClient.delete(`/orders/${orderId}`);
 };
 
 // ── Scanner ───────────────────────────────────────────────────────────────────

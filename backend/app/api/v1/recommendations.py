@@ -4,8 +4,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import List, Optional
 
+import logging
+
 import pytz
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func, select, desc
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,11 @@ from app.schemas.recommendation import (
 )
 
 router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
+
+logger = logging.getLogger(__name__)
+
+# In-memory throttle for on-demand scan triggers (per process)
+_last_auto_scan_attempt: Optional[datetime] = None
 
 DISCLAIMER = (
     "⚠️ All signals are for educational and informational purposes only. "
@@ -135,6 +142,7 @@ def _to_card(rec: Recommendation) -> RecommendationCard:
 
 @router.get("/today", response_model=TodaysPicks)
 async def get_todays_picks(
+    background_tasks: BackgroundTasks,
     limit: int = Query(default=10, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
 ):
@@ -190,6 +198,37 @@ async def get_todays_picks(
         select(func.max(Recommendation.generated_at))
     )
     last_scan_at = last_scan_res.scalar()
+
+    # ── Automatic data refresh ────────────────────────────────────────────────
+    # If the market is open (or just about to open) and the last successful
+    # scan is older than 30 minutes, kick a background scan so the app's data
+    # stays timely without anyone pressing a button. Throttled to one attempt
+    # per 15 minutes per process; failures (e.g. Yahoo edge limits on Railway)
+    # are logged by the scanner and leave current data untouched.
+    global _last_auto_scan_attempt
+    scan_is_stale = (
+        last_scan_at is None
+        or (datetime.utcnow() - last_scan_at).total_seconds() > 30 * 60
+    )
+    auto_scan_allowed = (
+        _last_auto_scan_attempt is None
+        or (datetime.utcnow() - _last_auto_scan_attempt).total_seconds() > 15 * 60
+    )
+    if (status["is_open"] or status["state"] == "PRE_MARKET") and scan_is_stale and auto_scan_allowed:
+        _last_auto_scan_attempt = datetime.utcnow()
+
+        async def _auto_scan() -> None:
+            try:
+                from app.db.base import AsyncSessionLocal
+                from app.data_providers.yfinance_provider import YFinanceProvider
+                from app.services.scanner import MarketScanner
+                async with AsyncSessionLocal() as scan_db:
+                    ids = await MarketScanner(provider=YFinanceProvider()).run_full_scan(scan_db)
+                logger.info(f"Auto-refresh scan completed: {len(ids)} recommendations")
+            except Exception as e:
+                logger.warning(f"Auto-refresh scan failed: {str(e)[:200]}")
+
+        background_tasks.add_task(_auto_scan)
 
     # Build disclaimer with market status
     if status["state"] == "OPEN":

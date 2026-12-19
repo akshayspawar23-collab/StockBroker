@@ -6,7 +6,7 @@
  * full details open on tap.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   RefreshControl,
   ActivityIndicator,
   Pressable,
+  AppState,
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -27,7 +28,7 @@ import { MarketRegimeBadge } from "../../components/ui/MarketRegimeBadge";
 import { useAppStore } from "../../store";
 import { Colors, Spacing, Typography, Radius } from "../../constants/theme";
 
-type Segment = "BUY" | "WATCH" | "EXIT";
+type Segment = "ALL" | "BUY" | "WATCH" | "EXIT";
 
 const fmtTime = (iso?: string | null) =>
   iso
@@ -38,7 +39,7 @@ const fmtTime = (iso?: string | null) =>
     : null;
 
 export default function TodaysPicksScreen() {
-  const [segment, setSegment] = useState<Segment>("BUY");
+  const [segment, setSegment] = useState<Segment>("ALL");
 
   const setCachedPicks = useAppStore((s) => s.setCachedPicks);
   const cachedPicks = useAppStore((s) => s.cachedPicks);
@@ -62,6 +63,17 @@ export default function TodaysPicksScreen() {
     refetchInterval: segment === "EXIT" ? 60 * 1000 : false,
   });
 
+  // Auto-refresh whenever the app returns to the foreground
+  React.useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        refetch();
+        if (segment === "EXIT") ordersQuery.refetch();
+      }
+    });
+    return () => sub.remove();
+  }, [refetch, segment, ordersQuery]);
+
   // Keep offline cache in sync
   React.useEffect(() => {
     if (data?.recommendations) setCachedPicks(data.recommendations);
@@ -77,10 +89,16 @@ export default function TodaysPicksScreen() {
   const watchPicks = picks.filter((p) => p.signal === "WATCH");
 
   const segmentData: Record<Segment, { title: string; count: number }> = {
+    ALL: { title: "All recommended signals", count: picks.length },
     BUY: { title: "Buy signals", count: buyPicks.length },
     WATCH: { title: "Watch signals", count: watchPicks.length },
     EXIT: { title: "Exit plans · open positions", count: openOrders.length },
   };
+
+  // Flag stale scans so the timestamp is never silently outdated
+  const stale =
+    !!data?.last_scan_at &&
+    Date.now() - new Date(data.last_scan_at).getTime() > 24 * 60 * 60 * 1000;
 
   const updatedLabel =
     fmtTime(data?.last_scan_at) ??
@@ -100,7 +118,10 @@ export default function TodaysPicksScreen() {
           : "Loading market data..."}
       </Text>
       {updatedLabel && (
-        <Text style={styles.updatedLabel}>Data as of {updatedLabel}</Text>
+        <Text style={styles.updatedLabel}>
+          Data as of {updatedLabel}
+          {stale ? " — awaiting next market scan" : ""}
+        </Text>
       )}
       {segmentData[segment].count > 0 && (
         <Text style={styles.segmentNote}>
@@ -111,7 +132,7 @@ export default function TodaysPicksScreen() {
       )}
       {/* Segment selector: Buy | Watch | Exit */}
       <View style={styles.segmentRow}>
-        {(["BUY", "WATCH", "EXIT"] as Segment[]).map((s) => (
+        {(["ALL", "BUY", "WATCH", "EXIT"] as Segment[]).map((s) => (
           <Pressable
             key={s}
             style={[
@@ -126,7 +147,11 @@ export default function TodaysPicksScreen() {
                 segment === s && styles.segmentTextActive,
               ]}
             >
-              {s === "EXIT" ? "Exit" : s.charAt(0) + s.slice(1).toLowerCase()}
+              {s === "ALL"
+                ? "All"
+                : s === "EXIT"
+                  ? "Exit"
+                  : s.charAt(0) + s.slice(1).toLowerCase()}
             </Text>
           </Pressable>
         ))}
@@ -163,7 +188,7 @@ export default function TodaysPicksScreen() {
   }
 
   const listData =
-    segment === "BUY" ? buyPicks : segment === "WATCH" ? watchPicks : [];
+    segment === "BUY" ? buyPicks : segment === "WATCH" ? watchPicks : picks; // ALL — every recommended signal
 
   return (
     <View style={styles.container}>
@@ -224,6 +249,11 @@ function SegmentEmpty({
   onRefresh: () => void;
 }) {
   const copy: Record<Segment, { icon: string; title: string; body: string }> = {
+    ALL: {
+      icon: "🎯",
+      title: "No recommended signals yet",
+      body: "Signals appear here as market scans run. Use the Buy / Watch segments to narrow the view, and Exit for your open positions' exit plans.",
+    },
     BUY: {
       icon: "🎯",
       title: "No BUY signals right now",

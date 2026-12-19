@@ -114,6 +114,12 @@ export interface OrderSellPayload {
   quantity?: number;
 }
 
+export interface OrderUpdatePayload {
+  quantity?: number;
+  buy_price?: number;
+  notes?: string;
+}
+
 export interface StrategyPerformance {
   name: string;
   win_rate: number;

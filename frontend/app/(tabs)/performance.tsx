@@ -4,7 +4,7 @@
  * Includes all losing trades — no cherry-picking.
  */
 
-import React from "react";
+import React, { useEffect } from "react";
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
+  AppState,
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 
@@ -35,6 +36,14 @@ export default function PerformanceScreen() {
     staleTime: 5 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
   });
+
+  // Auto-refresh whenever the app returns to the foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") refetch();
+    });
+    return () => sub.remove();
+  }, [refetch]);
 
   if (isLoading) {
     return (

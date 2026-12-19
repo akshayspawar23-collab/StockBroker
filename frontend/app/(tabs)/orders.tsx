@@ -6,7 +6,7 @@
  * Shows when data was last refreshed.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -18,11 +18,18 @@ import {
   Modal,
   TextInput,
   Alert,
+  AppState,
 } from "react-native";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 
-import { fetchOrders, sellOrder, createOrder } from "../../services/api";
+import {
+  fetchOrders,
+  sellOrder,
+  createOrder,
+  updateOrder,
+  deleteOrder,
+} from "../../services/api";
 import { Order } from "../../types";
 import {
   Colors,
@@ -56,9 +63,13 @@ function exitStatus(order: Order): { text: string; color: string } {
 function OrderRow({
   order,
   onSell,
+  onEdit,
+  onDelete,
 }: {
   order: Order;
   onSell: (o: Order) => void;
+  onEdit: (o: Order) => void;
+  onDelete: (o: Order) => void;
 }) {
   const isOpen = order.status === "OPEN";
   const pnl = isOpen ? order.unrealized_pnl : order.realized_pnl;
@@ -120,10 +131,18 @@ function OrderRow({
       </View>
 
       {isOpen && (
-        <Pressable style={styles.sellButton} onPress={() => onSell(order)}>
-          <Text style={styles.sellText}>Sell — full or partial</Text>
-        </Pressable>
+        <View style={styles.actionsRow}>
+          <Pressable style={styles.actionSell} onPress={() => onSell(order)}>
+            <Text style={styles.actionTextSell}>Sell</Text>
+          </Pressable>
+          <Pressable style={styles.actionBtn} onPress={() => onEdit(order)}>
+            <Text style={styles.actionText}>Edit</Text>
+          </Pressable>
+        </View>
       )}
+      <Pressable style={styles.deleteBtn} onPress={() => onDelete(order)}>
+        <Text style={styles.deleteText}>Delete record</Text>
+      </Pressable>
     </View>
   );
 }
@@ -142,6 +161,10 @@ export default function PositionsScreen() {
   const [sellTarget, setSellTarget] = useState<Order | null>(null);
   const [sellQty, setSellQty] = useState("");
   const [sellPrice, setSellPrice] = useState("");
+
+  const [editTarget, setEditTarget] = useState<Order | null>(null);
+  const [editQty, setEditQty] = useState("");
+  const [editPrice, setEditPrice] = useState("");
 
   const [addVisible, setAddVisible] = useState(false);
   const [addSymbol, setAddSymbol] = useState("");
@@ -190,6 +213,52 @@ export default function PositionsScreen() {
     onError: (e: Error) => Alert.alert("Could not add position", e.message),
   });
 
+  const editMutation = useMutation({
+    mutationFn: ({
+      order,
+      qty,
+      price,
+    }: {
+      order: Order;
+      qty: number;
+      price: number;
+    }) => updateOrder(order.id, { quantity: qty, buy_price: price }),
+    onSuccess: () => {
+      setEditTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+    },
+    onError: (e: Error) => Alert.alert("Update failed", e.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (order: Order) => deleteOrder(order.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["orders"] }),
+    onError: (e: Error) => Alert.alert("Delete failed", e.message),
+  });
+
+  const openEdit = (order: Order) => {
+    setEditQty(String(order.quantity));
+    setEditPrice(String(order.buy_price));
+    setEditTarget(order);
+  };
+
+  const confirmDelete = (order: Order) => {
+    Alert.alert(
+      `Delete ${order.symbol}?`,
+      order.status === "OPEN"
+        ? "This removes the position record and its P&L tracking. Prefer Sell to record the trade outcome."
+        : "This removes the closed trade from your history.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => deleteMutation.mutate(order),
+        },
+      ],
+    );
+  };
+
   const openSell = (order: Order) => {
     setSellQty(String(order.quantity));
     setSellPrice(
@@ -197,6 +266,13 @@ export default function PositionsScreen() {
     );
     setSellTarget(order);
   };
+
+  const validEdit =
+    !!editTarget &&
+    !isNaN(parseFloat(editQty)) &&
+    parseFloat(editQty) > 0 &&
+    !isNaN(parseFloat(editPrice)) &&
+    parseFloat(editPrice) > 0;
 
   const validSell =
     !!sellTarget &&
@@ -231,6 +307,14 @@ export default function PositionsScreen() {
       })
     : null;
 
+  // Auto-refresh whenever the app returns to the foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") refetch();
+    });
+    return () => sub.remove();
+  }, [refetch]);
+
   if (isLoading) {
     return (
       <View style={styles.center}>
@@ -255,7 +339,14 @@ export default function PositionsScreen() {
       <FlatList
         data={[...open, ...closed]}
         keyExtractor={(item) => item.id.toString()}
-        renderItem={({ item }) => <OrderRow order={item} onSell={openSell} />}
+        renderItem={({ item }) => (
+          <OrderRow
+            order={item}
+            onSell={openSell}
+            onEdit={openEdit}
+            onDelete={confirmDelete}
+          />
+        )}
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.title}>My Positions</Text>
@@ -380,6 +471,65 @@ export default function PositionsScreen() {
               >
                 <Text style={styles.saveText}>
                   {sellMutation.isPending ? "Selling…" : "Confirm sell"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Edit modal for an open position */}
+      <Modal
+        visible={!!editTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditTarget(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit {editTarget?.symbol}</Text>
+            <Text style={styles.modalSub}>
+              Correct the recorded quantity or average buy price. Exit strategy
+              and P&L recalculate automatically.
+            </Text>
+            <Text style={styles.inputLabel}>Quantity</Text>
+            <TextInput
+              style={styles.input}
+              keyboardType="decimal-pad"
+              value={editQty}
+              onChangeText={setEditQty}
+            />
+            <Text style={styles.inputLabel}>Average buy price (₹)</Text>
+            <TextInput
+              style={styles.input}
+              keyboardType="decimal-pad"
+              value={editPrice}
+              onChangeText={setEditPrice}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                style={styles.cancelButton}
+                onPress={() => setEditTarget(null)}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.saveButton,
+                  (!validEdit || editMutation.isPending) && { opacity: 0.5 },
+                ]}
+                disabled={!validEdit || editMutation.isPending}
+                onPress={() =>
+                  editTarget &&
+                  editMutation.mutate({
+                    order: editTarget,
+                    qty: parseFloat(editQty),
+                    price: parseFloat(editPrice),
+                  })
+                }
+              >
+                <Text style={styles.saveText}>
+                  {editMutation.isPending ? "Saving…" : "Save changes"}
                 </Text>
               </Pressable>
             </View>
@@ -574,6 +724,36 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: Spacing.sm,
   },
+  actionsRow: {
+    flexDirection: "row",
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  actionSell: {
+    flex: 1.4,
+    backgroundColor: Colors.exit,
+    borderRadius: Radius.sm,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  actionBtn: {
+    flex: 1,
+    backgroundColor: Colors.bgInput,
+    borderRadius: Radius.sm,
+    paddingVertical: 8,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  actionText: { color: Colors.textPrimary, fontWeight: "700", fontSize: 13 },
+  actionTextSell: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  deleteBtn: {
+    borderRadius: Radius.sm,
+    paddingVertical: 6,
+    alignItems: "center",
+    marginTop: 6,
+  },
+  deleteText: { fontSize: 12, color: Colors.textMuted },
   sellText: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
   modalBackdrop: {
     flex: 1,
