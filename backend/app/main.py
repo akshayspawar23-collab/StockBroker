@@ -33,6 +33,32 @@ DISCLAIMER = (
 _scheduler = None
 
 
+def _upgrade_schema(sync_conn) -> None:
+    """Lightweight forward migration for tables created by older deployments.
+
+    create_all only creates missing tables — it never adds columns to existing
+    ones — so orders created before the exit-plan columns shipped must be
+    altered in place. SQL below is valid on both SQLite and PostgreSQL.
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(sync_conn)
+    if "orders" not in insp.get_table_names():
+        return
+    existing = {c["name"] for c in insp.get_columns("orders")}
+    additions = {
+        "stop_loss": "ALTER TABLE orders ADD COLUMN stop_loss FLOAT",
+        "target1": "ALTER TABLE orders ADD COLUMN target1 FLOAT",
+        "target2": "ALTER TABLE orders ADD COLUMN target2 FLOAT",
+        "suggested_holding_days": "ALTER TABLE orders ADD COLUMN suggested_holding_days INT",
+        "exit_note": "ALTER TABLE orders ADD COLUMN exit_note TEXT",
+    }
+    for column, ddl in additions.items():
+        if column not in existing:
+            sync_conn.execute(text(ddl))
+
+
+
 def _start_scheduler():
     global _scheduler
     try:
@@ -83,6 +109,7 @@ async def lifespan(app: FastAPI):
     logger.info(f"Starting Stock Analyzer backend ({settings.APP_ENV})...")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_upgrade_schema)
     logger.info("✅ DB tables ready")
 
     async with AsyncSessionLocal() as db:

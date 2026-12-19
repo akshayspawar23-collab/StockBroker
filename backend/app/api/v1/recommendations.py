@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.base import get_db
-from app.models.stock import MarketCondition, Recommendation, Stock, StrategyWeight
+from app.models.stock import MarketCondition, Order, Recommendation, Stock, StrategyWeight
 from app.schemas.recommendation import (
     RecommendationCard,
     RecommendationDetail,
@@ -266,7 +266,46 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
         select(Recommendation.realized_pnl_pct)
         .where(Recommendation.realized_pnl_pct.isnot(None))
     )
-    pnls = [row[0] for row in closed_res.fetchall()]
+    rec_pnls = [row[0] for row in closed_res.fetchall()]
+
+    # ── Portfolio (user orders) aggregates ────────────────────────────────────
+    # Blended into win-rate/expectancy so performance reflects real trades,
+    # not only engine-simulated recommendation outcomes.
+    open_orders = (await db.execute(
+        select(Order).where(Order.status == "OPEN")
+    )).scalars().all()
+    closed_orders = (await db.execute(
+        select(Order).where(Order.status == "CLOSED")
+    )).scalars().all()
+    order_pnl_pcts = [o.realized_pnl_pct for o in closed_orders if o.realized_pnl_pct is not None]
+
+    unrealized_total = None
+    try:
+        from app.api.v1.orders import _live_prices
+        if open_orders:
+            prices = await _live_prices(sorted({o.symbol for o in open_orders}))
+            unrealized_total = round(sum(
+                (prices[o.symbol] - o.buy_price) * o.quantity
+                for o in open_orders if prices.get(o.symbol) is not None
+            ), 2)
+    except Exception:
+        unrealized_total = None
+
+    orders_realized = round(sum(o.realized_pnl or 0 for o in closed_orders), 2)
+    invested = round(sum(o.buy_price * o.quantity for o in open_orders), 2)
+
+    pnls = rec_pnls + order_pnl_pcts
+
+    def _portfolio_fields(**kwargs):
+        return dict(
+            orders_open=len(open_orders),
+            orders_closed=len(closed_orders),
+            orders_realized_pnl=orders_realized,
+            orders_unrealized_pnl=unrealized_total,
+            orders_invested_value=invested,
+            as_of=datetime.utcnow(),
+            **kwargs,
+        )
 
     if not pnls:
         return PerformanceSummary(
@@ -278,6 +317,7 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
             strategy_performance=strategy_performance,
             bull_win_rate=None, bear_win_rate=None,
             avg_holding_days=None, best_sector=None,
+            **_portfolio_fields(),
         )
 
     wins = [p for p in pnls if p > 0]
@@ -301,12 +341,12 @@ async def get_performance_summary(db: AsyncSession = Depends(get_db)):
         expectancy_pct=round(expectancy, 2),
         max_drawdown_pct=round(min(pnls), 2),
         best_trade_pct=round(max(pnls), 2),
-        worst_trade_pct=round(min(pnls), 2),
-        buy_win_rate=None, watch_win_rate=None,
+        worst_trade_pct=round(min(pnls), 2),        buy_win_rate=None, watch_win_rate=None,
         strategy_performance=strategy_performance,
         bull_win_rate=None, bear_win_rate=None,
         avg_holding_days=round(float(avg_holding), 1) if avg_holding else None,
         best_sector=None,
+        **_portfolio_fields(),
     )
 
 

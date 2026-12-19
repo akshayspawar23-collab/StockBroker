@@ -193,6 +193,16 @@ class Order(Base):
     realized_pnl = Column(Float)       # absolute ₹ P&L for the sold quantity
     realized_pnl_pct = Column(Float)  # percent vs buy price
     notes = Column(Text)
+
+    # Exit plan frozen at purchase time (copied from the linked signal, or
+    # synthesized for manually added portfolio stocks). Own columns so manual
+    # positions carry a plan even with no recommendation attached.
+    stop_loss = Column(Float)
+    target1 = Column(Float)
+    target2 = Column(Float)
+    suggested_holding_days = Column(Integer)
+    exit_note = Column(Text)
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (

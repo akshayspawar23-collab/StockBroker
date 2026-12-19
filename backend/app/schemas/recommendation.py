@@ -100,6 +100,14 @@ class PerformanceSummary(BaseModel):
     best_trade_pct: float
     worst_trade_pct: float
 
+    # Portfolio (user orders) — real P&L of what the user actually traded
+    orders_open: Optional[int] = None
+    orders_closed: Optional[int] = None
+    orders_realized_pnl: Optional[float] = None
+    orders_unrealized_pnl: Optional[float] = None
+    orders_invested_value: Optional[float] = None
+    as_of: Optional[datetime] = None
+
     # By signal type
     buy_win_rate: Optional[float]
     watch_win_rate: Optional[float]

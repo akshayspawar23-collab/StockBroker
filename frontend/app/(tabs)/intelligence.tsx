@@ -4,7 +4,7 @@
  * All answers are grounded in real (delayed) market data.
  */
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -16,15 +16,21 @@ import {
   Platform,
   ActivityIndicator,
   Keyboard,
-} from 'react-native';
-import { useMutation } from '@tanstack/react-query';
+} from "react-native";
+import { useMutation } from "@tanstack/react-query";
 
-import { askAI } from '../../services/api';
-import { Colors, Spacing, Typography, Radius, Shadow } from '../../constants/theme';
+import { askAI } from "../../services/api";
+import {
+  Colors,
+  Spacing,
+  Typography,
+  Radius,
+  Shadow,
+} from "../../constants/theme";
 
 interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
   timestamp: Date;
   metadata?: {
@@ -35,26 +41,31 @@ interface Message {
 }
 
 const QUICK_QUESTIONS = [
-  'What is the market trend today?',
-  'Which sectors are showing momentum?',
-  'Explain the BUY signal for RELIANCE',
-  'What is RSI and how is it used?',
-  'Should I exit if stop-loss is near?',
+  "What are my exit plans?",
+  "Show me the top picks",
+  "How is my portfolio performing?",
+  "What is the market trend right now?",
+  "What is the plan for PNB?",
 ];
 
 export default function IntelligenceScreen() {
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState("");
   const [extractedSymbols, setExtractedSymbols] = useState<string[]>([]);
   const listRef = useRef<FlatList>(null);
 
   const mutation = useMutation({
-    mutationFn: ({ question, symbols }: { question: string; symbols: string[] }) =>
-      askAI(question, symbols),
+    mutationFn: ({
+      question,
+      symbols,
+    }: {
+      question: string;
+      symbols: string[];
+    }) => askAI(question, symbols),
     onSuccess: (data, variables) => {
       const assistantMessage: Message = {
-        id: Date.now().toString() + '_ai',
-        role: 'assistant',
+        id: Date.now().toString() + "_ai",
+        role: "assistant",
         content: data.answer,
         timestamp: new Date(),
         metadata: {
@@ -70,8 +81,8 @@ export default function IntelligenceScreen() {
       setMessages((prev) => [
         ...prev,
         {
-          id: Date.now().toString() + '_err',
-          role: 'assistant',
+          id: Date.now().toString() + "_err",
+          role: "assistant",
           content: `Error: ${error.message}`,
           timestamp: new Date(),
         },
@@ -92,13 +103,13 @@ export default function IntelligenceScreen() {
     const symbols = extractSymbols(q);
     const userMessage: Message = {
       id: Date.now().toString(),
-      role: 'user',
+      role: "user",
       content: q,
       timestamp: new Date(),
     };
 
     setMessages((prev) => [...prev, userMessage]);
-    setInput('');
+    setInput("");
     Keyboard.dismiss();
 
     mutation.mutate({ question: q, symbols });
@@ -106,28 +117,40 @@ export default function IntelligenceScreen() {
   }, [input, mutation, extractSymbols]);
 
   const renderMessage = useCallback(({ item: msg }: { item: Message }) => {
-    const isUser = msg.role === 'user';
+    const isUser = msg.role === "user";
     return (
-      <View style={[styles.messageContainer, isUser ? styles.userContainer : styles.aiContainer]}>
+      <View
+        style={[
+          styles.messageContainer,
+          isUser ? styles.userContainer : styles.aiContainer,
+        ]}
+      >
         {!isUser && (
           <View style={styles.aiBadge}>
             <Text style={styles.aiBadgeText}>AI</Text>
           </View>
         )}
-        <View style={[styles.bubble, isUser ? styles.userBubble : styles.aiBubble]}>
+        <View
+          style={[styles.bubble, isUser ? styles.userBubble : styles.aiBubble]}
+        >
           <Text style={[styles.messageText, isUser && styles.userMessageText]}>
             {msg.content}
           </Text>
-          {msg.metadata?.data_sources && msg.metadata.data_sources.length > 0 && (
-            <Text style={styles.dataSources}>
-              📊 {msg.metadata.data_sources.join(' · ')}
+          {msg.metadata?.data_sources &&
+            msg.metadata.data_sources.length > 0 && (
+              <Text style={styles.dataSources}>
+                📊 {msg.metadata.data_sources.join(" · ")}
+              </Text>
+            )}
+          {msg.metadata?.data_delay && (
+            <Text style={styles.delayNote}>
+              ⏱ Data delayed ~{msg.metadata.data_delay}
             </Text>
           )}
-          {msg.metadata?.data_delay && (
-            <Text style={styles.delayNote}>⏱ Data delayed ~{msg.metadata.data_delay}</Text>
-          )}
           {msg.metadata?.disclaimer && (
-            <Text style={styles.disclaimerText}>⚠️ {msg.metadata.disclaimer}</Text>
+            <Text style={styles.disclaimerText}>
+              ⚠️ {msg.metadata.disclaimer}
+            </Text>
           )}
         </View>
       </View>
@@ -137,15 +160,15 @@ export default function IntelligenceScreen() {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={90}
     >
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>AI Intelligence</Text>
         <Text style={styles.subtitle}>
-          Ask about stocks, signals, and market conditions.
-          Answers use real (delayed) data — not predictions.
+          Ask about stocks, signals, and market conditions. Answers use real
+          (delayed) data — not predictions.
         </Text>
       </View>
 
@@ -199,7 +222,10 @@ export default function IntelligenceScreen() {
           onSubmitEditing={sendMessage}
         />
         <Pressable
-          style={[styles.sendButton, (!input.trim() || mutation.isPending) && styles.sendButtonDisabled]}
+          style={[
+            styles.sendButton,
+            (!input.trim() || mutation.isPending) && styles.sendButtonDisabled,
+          ]}
           onPress={sendMessage}
           disabled={!input.trim() || mutation.isPending}
         >
@@ -216,7 +242,11 @@ const styles = StyleSheet.create({
   title: { ...Typography.h1 },
   subtitle: { ...Typography.bodySmall, marginTop: 4, lineHeight: 18 },
   quickContainer: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm },
-  quickLabel: { fontSize: 12, color: Colors.textMuted, marginBottom: Spacing.sm },
+  quickLabel: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    marginBottom: Spacing.sm,
+  },
   quickChip: {
     backgroundColor: Colors.bgCard,
     borderWidth: 1,
@@ -228,21 +258,21 @@ const styles = StyleSheet.create({
   quickChipText: { fontSize: 14, color: Colors.textSecondary },
   messagesList: { padding: Spacing.md, paddingBottom: 8 },
   messageContainer: { marginBottom: Spacing.sm },
-  userContainer: { alignItems: 'flex-end' },
-  aiContainer: { alignItems: 'flex-start', flexDirection: 'row' },
+  userContainer: { alignItems: "flex-end" },
+  aiContainer: { alignItems: "flex-start", flexDirection: "row" },
   aiBadge: {
     width: 28,
     height: 28,
     borderRadius: 14,
     backgroundColor: Colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     marginRight: 8,
     marginTop: 2,
   },
-  aiBadgeText: { fontSize: 10, fontWeight: '700', color: Colors.textInverse },
+  aiBadgeText: { fontSize: 10, fontWeight: "700", color: Colors.textInverse },
   bubble: {
-    maxWidth: '85%',
+    maxWidth: "85%",
     borderRadius: Radius.md,
     padding: Spacing.sm,
   },
@@ -272,20 +302,20 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   typingIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: Spacing.md,
     paddingBottom: Spacing.xs,
   },
   typingText: { fontSize: 12, color: Colors.textMuted, marginLeft: 8 },
   inputContainer: {
-    flexDirection: 'row',
+    flexDirection: "row",
     padding: Spacing.sm,
     paddingHorizontal: Spacing.md,
     backgroundColor: Colors.bgCard,
     borderTopWidth: 1,
     borderTopColor: Colors.border,
-    alignItems: 'flex-end',
+    alignItems: "flex-end",
   },
   input: {
     flex: 1,
@@ -303,9 +333,9 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 20,
     backgroundColor: Colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
   sendButtonDisabled: { opacity: 0.4 },
-  sendIcon: { fontSize: 20, color: Colors.textInverse, fontWeight: '700' },
+  sendIcon: { fontSize: 20, color: Colors.textInverse, fontWeight: "700" },
 });

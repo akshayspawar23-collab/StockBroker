@@ -47,4 +47,6 @@ class OrderOut(BaseModel):
     stop_loss: Optional[float] = None
     target1: Optional[float] = None
     target2: Optional[float] = None
+    suggested_holding_days: Optional[int] = None
+    exit_note: Optional[str] = None
     close_reason: Optional[str] = None

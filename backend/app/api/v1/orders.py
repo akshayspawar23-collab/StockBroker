@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
+from app.data_providers.yfinance_provider import YFinanceProvider
 from app.models.stock import Order, Recommendation, Stock
 from app.schemas.order import OrderCreate, OrderOut, OrderSell
 
@@ -42,6 +43,14 @@ def _serialize(
     if order.status == "OPEN" and current_price is not None:
         unrealized = round((current_price - order.buy_price) * order.quantity, 2)
         unrealized_pct = round((current_price / order.buy_price - 1) * 100, 2)
+    stop = order.stop_loss if order.stop_loss is not None else (rec.stop_loss if rec else None)
+    t1 = order.target1 if order.target1 is not None else (rec.target1 if rec else None)
+    t2 = order.target2 if order.target2 is not None else (rec.target2 if rec else None)
+    hold = (
+        order.suggested_holding_days
+        if order.suggested_holding_days is not None
+        else (rec.suggested_holding_days if rec else None)
+    )
     return OrderOut(
         id=order.id,
         recommendation_id=order.recommendation_id,
@@ -61,11 +70,60 @@ def _serialize(
         unrealized_pnl_pct=unrealized_pct,
         investment_value=round(order.buy_price * order.quantity, 2),
         signal=(rec.signal if rec else None),
-        stop_loss=(rec.stop_loss if rec else None),
-        target1=(rec.target1 if rec else None),
-        target2=(rec.target2 if rec else None),
+        stop_loss=stop,
+        target1=t1,
+        target2=t2,
+        suggested_holding_days=hold,
+        exit_note=order.exit_note,
         close_reason=(rec.close_reason if rec else None),
     )
+
+
+async def _synthesize_exit_plan(symbol: str, buy_price: float, exchange: str = "NSE"):
+    """Derive stop/targets for a manually added portfolio stock from real data.
+
+    Uses the same technical pipeline as the scanner (1y OHLCV → features →
+    entry/exit engine), then rebases the plan onto the user's actual buy price
+    so exit levels sit around their entry, not around today's market price.
+    Returns (stop, t1, t2, holding_days, note) or None when data is unavailable.
+    """
+    from datetime import datetime, timedelta
+
+    import pandas as pd
+
+    from app.ml.features.technical import compute_technical_features
+    from app.services.signals.entry_exit_engine import EntryExitEngine
+
+    try:
+        end = datetime.utcnow()
+        start = end - timedelta(days=365)
+        bars = await YFinanceProvider().get_historical_ohlcv(symbol, exchange, start, end, "1d")
+        if len(bars) < 60:
+            return None
+        df = pd.DataFrame([{
+            "open": b.open, "high": b.high, "low": b.low,
+            "close": b.close, "volume": b.volume,
+        } for b in bars])
+        df.index = pd.DatetimeIndex([b.timestamp for b in bars])
+        df = df.sort_index()
+        tech = compute_technical_features(df, nifty_close=None, delivery_pct=None, rs_rank_percentile=50.0)
+        plan = EntryExitEngine().compute(tech, "WATCH")
+        if not plan.is_valid:
+            return None
+        # Rebase technical levels onto the user's purchase price
+        plan_mid = (plan.entry_low + plan.entry_high) / 2
+        offset = buy_price - plan_mid
+        stop = max(plan.stop_loss + offset, round(buy_price * 0.90, 2))
+        t1 = plan.target1 + offset
+        t2 = plan.target2 + offset
+        note = (
+            f"Synthesized plan: stop ₹{stop:.2f}, partial exit at ₹{t1:.2f}, "
+            f"full exit at ₹{t2:.2f}; review within {plan.suggested_holding_days} days."
+        )
+        return stop, t1, t2, plan.suggested_holding_days, note
+    except Exception as e:
+        logger.warning(f"Could not synthesize exit plan for {symbol}: {str(e)[:150]}")
+        return None
 
 
 async def _live_prices(symbols: List[str]) -> Dict[str, Optional[float]]:
@@ -122,6 +180,16 @@ async def create_order(
         if not stock:
             raise HTTPException(status_code=404, detail=f"Unknown NSE symbol: {payload.symbol}")
 
+    plan = None
+    if rec is not None:
+        exit_note = (
+            f"Exit plan: stop ₹{rec.stop_loss}, partial exit at ₹{rec.target1}, "
+            f"full exit at ₹{rec.target2}; horizon {rec.suggested_holding_days} days."
+        )
+        plan = (rec.stop_loss, rec.target1, rec.target2, rec.suggested_holding_days, exit_note)
+    else:
+        plan = await _synthesize_exit_plan(stock.symbol, payload.buy_price)
+
     order = Order(
         recommendation_id=rec.id if rec else None,
         stock_id=stock.id,
@@ -131,6 +199,12 @@ async def create_order(
         bought_at=payload.bought_at or datetime.utcnow(),
         notes=payload.notes,
         status="OPEN",
+        stop_loss=plan[0] if plan else None,
+        target1=plan[1] if plan else None,
+        target2=plan[2] if plan else None,
+        suggested_holding_days=plan[3] if plan else None,
+        exit_note=(plan[4] if plan else
+                   "No engine plan available — set your own stop discipline and review weekly."),
     )
     db.add(order)
     await db.commit()

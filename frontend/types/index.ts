@@ -95,6 +95,8 @@ export interface Order {
   stop_loss?: number | null;
   target1?: number | null;
   target2?: number | null;
+  suggested_holding_days?: number | null;
+  exit_note?: string | null;
   close_reason?: string | null;
 }
 
@@ -134,6 +136,12 @@ export interface PerformanceSummary {
   strategy_performance: StrategyPerformance[];
   avg_holding_days?: number;
   best_sector?: string;
+  orders_open?: number | null;
+  orders_closed?: number | null;
+  orders_realized_pnl?: number | null;
+  orders_unrealized_pnl?: number | null;
+  orders_invested_value?: number | null;
+  as_of?: string | null;
   disclaimer: string;
 }
 

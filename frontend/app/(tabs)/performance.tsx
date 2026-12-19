@@ -25,11 +25,15 @@ import {
   Shadow,
 } from "../../constants/theme";
 
+const pnlColor = (v: number | null | undefined) =>
+  v == null ? Colors.textMuted : v >= 0 ? Colors.profit : Colors.loss;
+
 export default function PerformanceScreen() {
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ["performance"],
     queryFn: fetchPerformanceSummary,
-    staleTime: 10 * 60 * 1000,
+    staleTime: 5 * 60 * 1000,
+    refetchInterval: 5 * 60 * 1000,
   });
 
   if (isLoading) {
@@ -79,7 +83,59 @@ export default function PerformanceScreen() {
       showsVerticalScrollIndicator={false}
     >
       <Text style={styles.title}>Performance</Text>
+      {data.as_of && (
+        <Text style={styles.asOfLabel}>
+          Updated{" "}
+          {new Date(data.as_of).toLocaleString("en-IN", {
+            dateStyle: "medium",
+            timeStyle: "short",
+          })}
+        </Text>
+      )}
       <Text style={styles.disclaimer}>{data.disclaimer}</Text>
+
+      {/* Portfolio — the user's actual trades */}
+      {(data.orders_open ?? 0) + (data.orders_closed ?? 0) > 0 && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Your Portfolio</Text>
+          <View style={styles.overviewGrid}>
+            <MetricCard
+              label="Realized P&L"
+              value={`${(data.orders_realized_pnl ?? 0) >= 0 ? "+" : "−"}₹${Math.abs(data.orders_realized_pnl ?? 0).toFixed(0)}`}
+              color={pnlColor(data.orders_realized_pnl ?? 0)}
+              sub={`${data.orders_closed ?? 0} closed trades`}
+            />
+            <MetricCard
+              label="Unrealized P&L"
+              value={
+                data.orders_unrealized_pnl == null
+                  ? "—"
+                  : `${data.orders_unrealized_pnl >= 0 ? "+" : "−"}₹${Math.abs(data.orders_unrealized_pnl).toFixed(0)}`
+              }
+              color={pnlColor(data.orders_unrealized_pnl ?? 0)}
+              sub="open positions"
+            />
+            <MetricCard
+              label="Invested"
+              value={`₹${(data.orders_invested_value ?? 0).toFixed(0)}`}
+              color={Colors.textPrimary}
+              sub={`${data.orders_open ?? 0} open positions`}
+            />
+            <MetricCard
+              label="Overall P&L"
+              value={`${(data.orders_realized_pnl ?? 0) + (data.orders_unrealized_pnl ?? 0) >= 0 ? "+" : "−"}₹${Math.abs(
+                (data.orders_realized_pnl ?? 0) +
+                  (data.orders_unrealized_pnl ?? 0),
+              ).toFixed(0)}`}
+              color={pnlColor(
+                (data.orders_realized_pnl ?? 0) +
+                  (data.orders_unrealized_pnl ?? 0),
+              )}
+              sub="realized + unrealized"
+            />
+          </View>
+        </View>
+      )}
 
       {/* Overview Cards */}
       <View style={styles.overviewGrid}>
@@ -246,6 +302,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bg,
   },
   title: { ...Typography.h1, marginBottom: Spacing.xs },
+  asOfLabel: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginBottom: Spacing.sm,
+  },
   disclaimer: {
     fontSize: 11,
     color: Colors.textMuted,

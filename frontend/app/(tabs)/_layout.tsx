@@ -38,14 +38,6 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="recommendations"
-        options={{
-          title: "My Recommendations",
-          tabBarLabel: "Signals",
-          tabBarIcon: ({ color }) => <TabIcon emoji="📋" color={color} />,
-        }}
-      />
-      <Tabs.Screen
         name="orders"
         options={{
           title: "My Positions",

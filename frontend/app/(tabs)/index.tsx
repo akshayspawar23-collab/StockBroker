@@ -1,9 +1,12 @@
 /**
- * Screen 1: Today's Picks
- * Best 5–10 stock opportunities from the latest market scan.
+ * Screen 1: Today's Picks — with Buy / Watch / Exit segments.
+ * Buy & Watch filter today's signals; Exit shows open positions with their
+ * exit plans. List auto-refreshes (fast while market is open) and the header
+ * shows when data was last fetched. Cards stay minimal (name + price);
+ * full details open on tap.
  */
 
-import React, { useCallback } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -16,22 +19,47 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 
-import { fetchTodaysPicks } from "../../services/api";
-import { RecommendationCard as RecType } from "../../types";
+import { fetchTodaysPicks, fetchOrders } from "../../services/api";
+import { RecommendationCard as RecType, Order } from "../../types";
 import { RecommendationCardComponent } from "../../components/cards/RecommendationCard";
 import { DisclaimerBanner } from "../../components/ui/DisclaimerBanner";
 import { MarketRegimeBadge } from "../../components/ui/MarketRegimeBadge";
 import { useAppStore } from "../../store";
-import { Colors, Spacing, Typography } from "../../constants/theme";
+import { Colors, Spacing, Typography, Radius } from "../../constants/theme";
+
+type Segment = "BUY" | "WATCH" | "EXIT";
+
+const fmtTime = (iso?: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : null;
 
 export default function TodaysPicksScreen() {
+  const [segment, setSegment] = useState<Segment>("BUY");
+
   const setCachedPicks = useAppStore((s) => s.setCachedPicks);
   const cachedPicks = useAppStore((s) => s.cachedPicks);
 
-  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
+  const picksQuery = useQuery({
     queryKey: ["today-picks"],
     queryFn: fetchTodaysPicks,
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 60 * 1000,
+    // Auto-refresh every minute in the foreground — new signals appear as
+    // scans run and market state stays current.
+    refetchInterval: 60 * 1000,
+  });
+  const { data, isLoading, isError, refetch, isRefetching, dataUpdatedAt } =
+    picksQuery;
+
+  const ordersQuery = useQuery({
+    queryKey: ["orders"],
+    queryFn: () => fetchOrders("OPEN"),
+    enabled: segment === "EXIT",
+    staleTime: 60 * 1000,
+    refetchInterval: segment === "EXIT" ? 60 * 1000 : false,
   });
 
   // Keep offline cache in sync
@@ -40,17 +68,23 @@ export default function TodaysPicksScreen() {
   }, [data]);
 
   const picks = data?.recommendations ?? cachedPicks;
-
-  const handlePress = useCallback((id: number) => {
-    router.push(`/recommendation/${id}`);
-  }, []);
-
-  // Derived market-state fields (explicit API fields, not disclaimer text)
-  const marketState = data?.market_state ?? "CLOSED";
-  const marketStatusLabel = data?.market_status_label ?? "";
+  const openOrders = ordersQuery.data ?? [];
   const scannedCount = data?.total_scanned ?? 0;
-  const fromDateMatch = data?.disclaimer?.match(/Showing signals from (.+?)\./);
-  const fromDate = fromDateMatch ? fromDateMatch[1] : null;
+
+  const handlePress = useCallbackRecPress();
+
+  const buyPicks = picks.filter((p) => p.signal === "BUY");
+  const watchPicks = picks.filter((p) => p.signal === "WATCH");
+
+  const segmentData: Record<Segment, { title: string; count: number }> = {
+    BUY: { title: "Buy signals", count: buyPicks.length },
+    WATCH: { title: "Watch signals", count: watchPicks.length },
+    EXIT: { title: "Exit plans · open positions", count: openOrders.length },
+  };
+
+  const updatedLabel =
+    fmtTime(data?.last_scan_at) ??
+    (dataUpdatedAt ? fmtTime(new Date(dataUpdatedAt).toISOString()) : null);
 
   const renderHeader = () => (
     <View style={styles.headerContainer}>
@@ -62,20 +96,46 @@ export default function TodaysPicksScreen() {
       </View>
       <Text style={styles.subtitle}>
         {data
-          ? picks.length > 0
-            ? `${picks.length} signals from ${data.total_scanned} stocks scanned`
-            : fromDate
-              ? `📋 Signals from ${fromDate}`
-              : marketState === "OPEN"
-                ? `No signals yet — scanning ${data.total_scanned} NSE stocks`
-                : marketStatusLabel || "Market closed"
+          ? `${data.market_status_label || ""}${data.market_open ? "" : ""}`
           : "Loading market data..."}
       </Text>
+      {updatedLabel && (
+        <Text style={styles.updatedLabel}>Data as of {updatedLabel}</Text>
+      )}
+      {segmentData[segment].count > 0 && (
+        <Text style={styles.segmentNote}>
+          {segment === "EXIT"
+            ? `${segmentData.EXIT.count} tracked position(s) — tap a plan for its signal details`
+            : `${segmentData[segment].count} signal(s) from ${data?.total_scanned ?? "—"} stocks scanned`}
+        </Text>
+      )}
+      {/* Segment selector: Buy | Watch | Exit */}
+      <View style={styles.segmentRow}>
+        {(["BUY", "WATCH", "EXIT"] as Segment[]).map((s) => (
+          <Pressable
+            key={s}
+            style={[
+              styles.segmentChip,
+              segment === s && styles.segmentChipActive,
+            ]}
+            onPress={() => setSegment(s)}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                segment === s && styles.segmentTextActive,
+              ]}
+            >
+              {s === "EXIT" ? "Exit" : s.charAt(0) + s.slice(1).toLowerCase()}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
       <DisclaimerBanner />
     </View>
   );
 
-  if (isLoading && picks.length === 0) {
+  if (isLoading && picks.length === 0 && segment !== "EXIT") {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={Colors.primary} />
@@ -86,14 +146,14 @@ export default function TodaysPicksScreen() {
     );
   }
 
-  if (isError && picks.length === 0) {
+  if (isError && picks.length === 0 && segment !== "EXIT") {
     return (
       <View style={styles.errorContainer}>
         <Text style={styles.errorIcon}>📡</Text>
         <Text style={styles.errorTitle}>Backend not reachable</Text>
         <Text style={styles.errorText}>
-          Make sure you are connected to the internet. The server is hosted on
-          Railway and runs 24/7.
+          Check your internet connection and retry — the server is hosted on
+          Railway.
         </Text>
         <Pressable style={styles.retryButton} onPress={() => refetch()}>
           <Text style={styles.retryText}>Retry</Text>
@@ -102,68 +162,217 @@ export default function TodaysPicksScreen() {
     );
   }
 
-  // Parse legacy fallback (only when explicit fields are missing)
-  const marketClosed = data?.market_state
-    ? data.market_state === "CLOSED"
-    : (data?.disclaimer?.includes("🔴") ?? false);
-
-  if (picks.length === 0) {
-    const marketOpen = data?.market_open ?? marketClosed === false;
-    const preMarket = marketState === "PRE_MARKET";
-    return (
-      <View style={styles.emptyContainer}>
-        {renderHeader()}
-        <Text style={styles.emptyIcon}>
-          {marketOpen ? "📈" : preMarket ? "🌅" : "🌙"}
-        </Text>
-        <Text style={styles.emptyTitle}>
-          {marketOpen
-            ? "No Signals Yet"
-            : preMarket
-              ? "Pre-Market"
-              : "Market is Closed"}
-        </Text>
-        <Text style={styles.emptyText}>
-          {marketOpen
-            ? `NSE is open. Signals appear here as the scanner completes its pass over ${scannedCount} stocks.`
-            : preMarket
-              ? "NSE opens at 9:15 AM IST today. The first scan runs at 9:30 AM IST."
-              : "NSE/BSE trades Mon–Fri, 9:15 AM – 3:30 PM IST.\n\nSignals are kept from the last session until the next scan."}
-        </Text>
-        <View style={styles.marketInfoBox}>
-          <Text style={styles.marketInfoText}>⏰ Next scan: 9:30 AM IST</Text>
-          <Text style={styles.marketInfoText}>📅 Monday – Friday only</Text>
-          <Text style={styles.marketInfoText}>
-            🔄 App refreshes automatically
-          </Text>
-        </View>
-      </View>
-    );
-  }
+  const listData =
+    segment === "BUY" ? buyPicks : segment === "WATCH" ? watchPicks : [];
 
   return (
     <View style={styles.container}>
       <FlatList
-        data={picks}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={({ item }) => (
-          <RecommendationCardComponent
-            recommendation={item}
-            onPress={() => handlePress(item.id)}
-          />
-        )}
+        data={segment === "EXIT" ? openOrders : listData}
+        keyExtractor={(item: any) => item.id.toString()}
+        renderItem={({ item }) =>
+          segment === "EXIT" ? (
+            <ExitPlanCard
+              order={item as Order}
+              onPress={
+                item.recommendation_id
+                  ? () =>
+                      router.push(`/recommendation/${item.recommendation_id}`)
+                  : undefined
+              }
+            />
+          ) : (
+            <RecommendationCardComponent
+              recommendation={item as RecType}
+              onPress={() => handlePress(item.id)}
+            />
+          )
+        }
         ListHeaderComponent={renderHeader}
+        ListEmptyComponent={
+          <SegmentEmpty segment={segment} onRefresh={refetch} />
+        }
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl
-            refreshing={isRefetching}
-            onRefresh={refetch}
+            refreshing={isRefetching || ordersQuery.isRefetching}
+            onRefresh={() => {
+              refetch();
+              if (segment === "EXIT") ordersQuery.refetch();
+            }}
             tintColor={Colors.primary}
             colors={[Colors.primary]}
           />
         }
         showsVerticalScrollIndicator={false}
       />
+    </View>
+  );
+}
+
+function useCallbackRecPress() {
+  return React.useCallback((id: number) => {
+    router.push(`/recommendation/${id}`);
+  }, []);
+}
+
+function SegmentEmpty({
+  segment,
+  onRefresh,
+}: {
+  segment: Segment;
+  onRefresh: () => void;
+}) {
+  const copy: Record<Segment, { icon: string; title: string; body: string }> = {
+    BUY: {
+      icon: "🎯",
+      title: "No BUY signals right now",
+      body: "The scanner only issues BUY above a strict score bar. Signals refresh automatically — this list fills as new stocks clear the criteria.",
+    },
+    WATCH: {
+      icon: "👀",
+      title: "No WATCH signals right now",
+      body: "Watch-level setups appear here as scans run during market hours.",
+    },
+    EXIT: {
+      icon: "🧾",
+      title: "No open positions",
+      body: 'Open a signal, tap "Mark as Bought", or add any stock you hold from the Positions tab — its exit plan will show here.',
+    },
+  };
+  const c = copy[segment];
+  return (
+    <View style={styles.emptyBox}>
+      <Text style={styles.emptyIcon}>{c.icon}</Text>
+      <Text style={styles.emptyTitle}>{c.title}</Text>
+      <Text style={styles.emptyText}>{c.body}</Text>
+      <Pressable style={styles.retryButton} onPress={onRefresh}>
+        <Text style={styles.retryText}>Refresh</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function ExitPlanCard({
+  order,
+  onPress,
+}: {
+  order: Order;
+  onPress?: () => void;
+}) {
+  const live = order.current_price;
+  const pnl = order.unrealized_pnl;
+  const pnlPct = order.unrealized_pnl_pct;
+  const pnlColor =
+    pnl == null ? Colors.textMuted : pnl >= 0 ? Colors.profit : Colors.loss;
+
+  let status = "Hold — monitor";
+  let statusColor = Colors.watch;
+  if (live != null && order.stop_loss != null && live <= order.stop_loss) {
+    status = "Exit — stop breached";
+    statusColor = Colors.loss;
+  } else if (live != null && order.target2 != null && live >= order.target2) {
+    status = "Exit — target reached";
+    statusColor = Colors.profit;
+  } else if (live != null && order.target1 != null && live >= order.target1) {
+    status = "Book partial — T1 hit";
+    statusColor = Colors.profit;
+  }
+
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.card, pressed && { opacity: 0.85 }]}
+      onPress={onPress}
+      disabled={!onPress}
+    >
+      <View style={styles.cardTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.symbol}>{order.symbol}</Text>
+          <Text style={styles.sub}>
+            {order.quantity} @ ₹{order.buy_price}
+            {order.signal ? ` · ${order.signal}` : " · manual"}
+          </Text>
+        </View>
+        <View style={{ alignItems: "flex-end" }}>
+          <Text style={[styles.pnl, { color: pnlColor }]}>
+            {pnl == null
+              ? "—"
+              : `${pnl >= 0 ? "+" : "−"}₹${Math.abs(pnl).toFixed(0)}`}
+          </Text>
+          <Text style={[styles.sub, { color: pnlColor }]}>
+            {pnlPct == null
+              ? live != null
+                ? `live ₹${live}`
+                : "price n/a"
+              : `${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%`}
+          </Text>
+        </View>
+      </View>
+
+      {(order.stop_loss != null || order.target1 != null) && (
+        <View style={styles.planRow}>
+          {order.stop_loss != null && (
+            <PlanChip label="Stop" value={`₹${order.stop_loss}`} tone="loss" />
+          )}
+          {order.target1 != null && (
+            <PlanChip
+              label="Partial"
+              value={`₹${order.target1}`}
+              tone="profit"
+            />
+          )}
+          {order.target2 != null && (
+            <PlanChip
+              label="Full exit"
+              value={`₹${order.target2}`}
+              tone="profit"
+            />
+          )}
+          {order.suggested_holding_days != null && (
+            <PlanChip
+              label="Horizon"
+              value={`${order.suggested_holding_days}d`}
+              tone="neutral"
+            />
+          )}
+        </View>
+      )}
+
+      <View style={styles.statusRow}>
+        <Text style={[styles.statusText, { color: statusColor }]}>
+          {status}
+        </Text>
+        <Text style={styles.sinceText}>
+          Since{" "}
+          {new Date(order.bought_at).toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+          })}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function PlanChip({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone: "profit" | "loss" | "neutral";
+}) {
+  const color =
+    tone === "profit"
+      ? Colors.profit
+      : tone === "loss"
+        ? Colors.loss
+        : Colors.textSecondary;
+  return (
+    <View style={styles.planChip}>
+      <Text style={styles.planChipLabel}>{label}</Text>
+      <Text style={[styles.planChipValue, { color }]}>{value}</Text>
     </View>
   );
 }
@@ -182,8 +391,41 @@ const styles = StyleSheet.create({
   subtitle: {
     ...Typography.bodySmall,
     paddingHorizontal: Spacing.md,
+  },
+  updatedLabel: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    paddingHorizontal: Spacing.md,
+    marginTop: 2,
+  },
+  segmentNote: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    paddingHorizontal: Spacing.md,
+    marginTop: 4,
+    marginBottom: 6,
+  },
+  segmentRow: {
+    flexDirection: "row",
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
     marginBottom: Spacing.sm,
   },
+  segmentChip: {
+    flex: 1,
+    backgroundColor: Colors.bgCard,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.full,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  segmentChipActive: {
+    backgroundColor: Colors.primaryDim,
+    borderColor: Colors.primary,
+  },
+  segmentText: { fontSize: 13, fontWeight: "700", color: Colors.textSecondary },
+  segmentTextActive: { color: "#FFFFFF" },
   listContent: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.xxl },
   loadingContainer: {
     flex: 1,
@@ -211,31 +453,65 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.sm,
     borderRadius: 8,
+    marginTop: Spacing.md,
   },
   retryText: { color: Colors.textInverse, fontWeight: "700", fontSize: 15 },
-  emptyContainer: { flex: 1, backgroundColor: Colors.bg, alignItems: "center" },
-  emptyIcon: { fontSize: 48, marginTop: Spacing.xxl },
-  emptyTitle: { ...Typography.h3, marginTop: Spacing.md },
+  emptyBox: {
+    backgroundColor: Colors.bgCard,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: Spacing.lg,
+    alignItems: "center",
+    marginTop: Spacing.sm,
+  },
+  emptyIcon: { fontSize: 44, marginBottom: Spacing.sm },
+  emptyTitle: { ...Typography.h3, marginBottom: Spacing.xs },
   emptyText: {
     ...Typography.bodySmall,
     textAlign: "center",
+    lineHeight: 19,
     maxWidth: 280,
-    marginTop: Spacing.sm,
-    lineHeight: 20,
   },
-  marketInfoBox: {
-    marginTop: Spacing.lg,
+  card: {
     backgroundColor: Colors.bgCard,
-    borderRadius: 12,
-    padding: Spacing.md,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
-    alignItems: "center",
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  cardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  symbol: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
+  sub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
+  pnl: { fontSize: 18, fontWeight: "800", color: Colors.textPrimary },
+  planRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
+    marginTop: Spacing.sm,
   },
-  marketInfoText: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    fontWeight: "500",
+  planChip: {
+    backgroundColor: Colors.bgInput,
+    borderRadius: Radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
+  planChipLabel: {
+    fontSize: 10,
+    color: Colors.textMuted,
+    textTransform: "uppercase",
+  },
+  planChipValue: { fontSize: 13, fontWeight: "700", marginTop: 1 },
+  statusRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: Spacing.sm,
+  },
+  statusText: { fontSize: 13, fontWeight: "700" },
+  sinceText: { fontSize: 11, color: Colors.textMuted },
 });
