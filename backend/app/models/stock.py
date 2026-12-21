@@ -203,6 +203,12 @@ class Order(Base):
     suggested_holding_days = Column(Integer)
     exit_note = Column(Text)
 
+    # Last-known market price for this holding, refreshed by outcome tracking.
+    # Lets the API serve position P&L even when live quotes are unavailable
+    # (Yahoo blocks datacenter IPs), keeping the Positions screen populated.
+    last_price = Column(Float)
+    last_price_at = Column(DateTime)
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (

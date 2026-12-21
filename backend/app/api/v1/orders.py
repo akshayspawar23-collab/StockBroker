@@ -38,11 +38,13 @@ def _serialize(
     rec: Optional[Recommendation],
     current_price: Optional[float],
 ) -> OrderOut:
+    # Fall back to the cached last-known price when no live quote is available
+    effective_price = current_price if current_price is not None else order.last_price
     unrealized = None
     unrealized_pct = None
-    if order.status == "OPEN" and current_price is not None:
-        unrealized = round((current_price - order.buy_price) * order.quantity, 2)
-        unrealized_pct = round((current_price / order.buy_price - 1) * 100, 2)
+    if order.status == "OPEN" and effective_price is not None:
+        unrealized = round((effective_price - order.buy_price) * order.quantity, 2)
+        unrealized_pct = round((effective_price / order.buy_price - 1) * 100, 2)
     stop = order.stop_loss if order.stop_loss is not None else (rec.stop_loss if rec else None)
     t1 = order.target1 if order.target1 is not None else (rec.target1 if rec else None)
     t2 = order.target2 if order.target2 is not None else (rec.target2 if rec else None)
@@ -65,7 +67,7 @@ def _serialize(
         realized_pnl=order.realized_pnl,
         realized_pnl_pct=order.realized_pnl_pct,
         notes=order.notes,
-        current_price=current_price,
+        current_price=effective_price,
         unrealized_pnl=unrealized,
         unrealized_pnl_pct=unrealized_pct,
         investment_value=round(order.buy_price * order.quantity, 2),
@@ -306,6 +308,8 @@ async def sell_order(
             price = (await _live_prices([order.symbol]))[order.symbol]
         except Exception:
             price = None
+    if price is None:
+        price = order.last_price   # cached from the last successful tracker run
     if price is None:
         raise HTTPException(
             status_code=409,

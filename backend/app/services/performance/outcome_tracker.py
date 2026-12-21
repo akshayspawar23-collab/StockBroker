@@ -80,6 +80,15 @@ class OutcomeTracker:
         except Exception as e:
             logger.warning(f"Order reconciliation failed: {e}", exc_info=True)
 
+        # Cache last-known prices on open orders so the Positions screen always
+        # shows P&L, even when later reads cannot fetch a live quote.
+        try:
+            refreshed = await self._refresh_open_order_prices(db)
+            if refreshed:
+                logger.info(f"OutcomeTracker: cached prices for {refreshed} open order(s)")
+        except Exception as e:
+            logger.warning(f"Order price caching failed: {e}", exc_info=True)
+
         # Load all ACTIVE recommendations
         stmt = (
             select(Recommendation)
@@ -108,6 +117,25 @@ class OutcomeTracker:
         await self._update_strategy_attribution(db)
 
         return result
+
+    async def _refresh_open_order_prices(self, db: AsyncSession) -> int:
+        """Store each open order's latest market price (best-effort per symbol)."""
+        orders = (await db.execute(
+            select(Order).where(Order.status == "OPEN")
+        )).scalars().all()
+        now = datetime.utcnow()
+        updated = 0
+        for order in orders:
+            try:
+                quote = await self.provider.get_quote(order.symbol, "NSE")
+                order.last_price = quote.ltp
+                order.last_price_at = now
+                updated += 1
+            except Exception:
+                continue
+        if updated:
+            await db.commit()
+        return updated
 
     async def _reconcile_closed_signal_orders(self, db: AsyncSession) -> int:
         """Close OPEN orders tied to recommendations that are no longer active."""

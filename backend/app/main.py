@@ -52,6 +52,8 @@ def _upgrade_schema(sync_conn) -> None:
         "target2": "ALTER TABLE orders ADD COLUMN target2 FLOAT",
         "suggested_holding_days": "ALTER TABLE orders ADD COLUMN suggested_holding_days INT",
         "exit_note": "ALTER TABLE orders ADD COLUMN exit_note TEXT",
+        "last_price": "ALTER TABLE orders ADD COLUMN last_price FLOAT",
+        "last_price_at": "ALTER TABLE orders ADD COLUMN last_price_at TIMESTAMP",
     }
     for column, ddl in additions.items():
         if column not in existing:
